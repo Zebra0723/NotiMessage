@@ -1,0 +1,15 @@
+# secrets & local state
+engine/.env
+engine/data/
+engine/node_modules/
+memory/notes/*.md
+!memory/notes/.gitkeep
+agents/.trash/
+
+# Xcode
+mac/build/
+mac/DerivedData/
+xcuserdata/
+*.xcuserstate
+.DS_Store
+memory/me.md

@@ -1,0 +1,43 @@
+
+@@CREW_SESSION@@	api-refactor	@@NOW-95@@	2	@@NOW@@
+[32m✓[0m src/routes/users.ts migrated to the new router
+[32m✓[0m src/routes/orders.ts migrated
+$ bun test
+bun test v1.3.2
+
+src/routes/orders.test.ts:
+[31m✗[0m orders > rejects bad totals [3.21ms]
+error: expect(received).toBe(expected)
+  Expected: 400
+  Received: 500
+
+ 41 pass
+ 1 fail
+Ran 42 tests across 9 files. [1.83s]
+Error: listen EADDRINUSE: address already in use :::3000
+    at Server.setupListenHandle (node:net:1817:16)
+
+> 
+@@CREW_SESSION@@	docs-site	@@NOW-20@@	1	@@NOW@@
+● Updating the changelog and publishing the docs site.
+$ git commit -m "docs: v2 guides"
+[main 4f2a1bc] docs: v2 guides
+ 6 files changed, 212 insertions(+), 40 deletions(-)
+$ git push
+To github.com:me/docs-site.git
+   9c1d2e3..4f2a1bc  main -> main
+✅ Deployed to production (docs.example.dev)
+All tests passed
+
+@@CREW_SESSION@@	invoice-bot	@@NOW-260@@	1	@@NOW@@
+● I need to run the migration against the staging database.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+
+@@CREW_SESSION@@	sensor-fw	@@NOW-2@@	3	@@NOW@@
+● Compiling firmware for esp32s3 (0 errors so far)
+  Building .pio/build/esp32s3/src/main.cpp.o
+✻ Thinking… (esc to interrupt)
+@@CREW_END@@
