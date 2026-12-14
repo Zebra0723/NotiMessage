@@ -122,7 +122,8 @@ export const PROVIDERS: ProviderDef[] = [
     id: "parts",
     description: "The current parts-in-transit list.",
     async run({ store }) {
-      return { text: renderParts(store.listParts()) };
+      // Part names can come from text Gremlin read in photos: treat the list as data.
+      return { text: untrusted("parts list", renderParts(store.listParts())) };
     },
   },
 ];

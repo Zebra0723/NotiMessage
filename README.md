@@ -1,0 +1,231 @@
+# Crew
+
+A native macOS group chat with your own crew of Claude agents, and the small engine that runs them.
+
+- **`mac/`**: the Crew app (SwiftUI, macOS 26+, Apple silicon). Sidebar of group chats and DMs, bubbles, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
+- **`engine/`**: TypeScript on Bun. WebSocket and REST, SQLite, one `claude -p` per request.
+- **`agents/`**: one Markdown file per agent. Add a file to add an agent.
+- **`memory/`**: `me.md` (about you, read by every agent) and `notes/<agent>.md` (each agent's own notes).
+
+The crew you start with:
+
+| | Agent | Job |
+|---|---|---|
+| ☄️ | **Comet** | Host. Answers general questions and hands work to the right agent. |
+| 🌙 | **Moth** | Night-shift foreman. Reads your overnight Claude Code tmux sessions over SSH and reports what shipped, broke or stalled. |
+| 🔧 | **Gremlin** | Workbench buddy. Checks photos of wiring and breadboards for pinout mistakes, and keeps your parts-in-transit list. |
+
+---
+
+## 1. Try it in demo mode (2 minutes, no Claude usage)
+
+Demo mode uses a fake `claude` and a fake tmux capture, so you can click around without spending anything.
+
+```bash
+curl -fsSL https://bun.sh/install | bash
+```
+
+```bash
+cd engine && bun install
+```
+
+```bash
+bun run dev
+```
+
+The first start writes `engine/.env` with a fresh `CREW_TOKEN`. Show it with:
+
+```bash
+engine/bin/crew token
+```
+
+Then build the app (section 3), and in **Crew › Settings › General** set the URL to `http://127.0.0.1:4747` and paste the token.
+
+## 2. Run it for real
+
+You need the [Claude Code CLI](https://code.claude.com/docs) on the engine machine (`claude --version` should work).
+
+```bash
+engine/bin/crew login
+```
+
+This runs `claude setup-token` (sign in with your Claude subscription in the browser), saves the token as `CLAUDE_CODE_OAUTH_TOKEN` in `engine/.env` (mode 600, gitignored), and restarts the engine.
+
+```bash
+engine/bin/crew start
+```
+
+```bash
+engine/bin/crew doctor
+```
+
+`doctor` checks the claude CLI, both tokens, every agent file, Moth's SSH, and what address the engine is bound to.
+
+Tip: `ln -s "$PWD/engine/bin/crew" ~/.local/bin/crew` puts `crew` on your PATH.
+
+## 3. Build the Mac app
+
+1. Open `mac/Crew.xcodeproj` in Xcode 26 or later.
+2. Pick the **Crew** scheme and **My Mac**, then press ⌘R.
+
+Signing is already set to **Sign to Run Locally** (ad-hoc), so you don't need a developer account or team. Notes:
+
+- macOS asks to allow notifications on first launch. Say yes to get banners and per-agent chimes.
+- After a rebuild, macOS may ask Crew to use the token saved in your Keychain. Choose **Always Allow**.
+- Chimes are written to `~/Library/Sounds/Crew-<agent>.caf`, because that's where macOS looks for custom notification sounds.
+
+### Shortcuts
+
+| | |
+|---|---|
+| ⌘N | New message |
+| ⌘K | Quick switch to a chat or agent |
+| ⌘F | Search all messages |
+| ⌘I | Conversation details |
+| ⌘⇧P | Pin or unpin the conversation |
+| ⌘⇧R | Mark all as read |
+| ⌃Tab / ⌃⇧Tab | Next / previous conversation |
+| Return | Send (or accept the highlighted @mention) |
+| ↑ ↓ Tab Esc | Move through, accept, or dismiss @mention suggestions |
+
+Drag photos onto a chat to attach them (Gremlin can see them). Hover over a bubble to react or reply; right-click for more.
+
+## 4. Move the engine to your Linux server (Tailscale only)
+
+On the server:
+
+```bash
+git clone <this repo> crew && cd crew/engine && bun install
+```
+
+Set `CREW_HOST=tailscale` in `engine/.env`. The engine then binds **only** to the server's Tailscale address (100.x.y.z). Public addresses are refused unless you set `CREW_ALLOW_PUBLIC=1`.
+
+```bash
+bin/crew login
+```
+
+```bash
+bin/crew install-service
+```
+
+```bash
+systemctl --user daemon-reload && systemctl --user enable --now crew
+```
+
+```bash
+loginctl enable-linger $USER
+```
+
+In the app, set the URL to `http://<server's Tailscale name or 100.x address>:4747` and paste the server's `crew token`. Traffic stays inside your tailnet (WireGuard-encrypted) and every request carries the token.
+
+On a Mac, `crew install-service` writes a launchd agent instead.
+
+---
+
+## Agents
+
+Each agent is `agents/<id>.md`: YAML settings, then the persona in plain prose. Edit the file, or use **Settings › Agents** in the app, which rewrites the file. The engine reloads changes on its own.
+
+```yaml
+---
+name: Gremlin            # display name; @Gremlin and @gremlin both work
+emoji: "🔧"              # used when there's no photo
+color: "#30D158"         # bubble name, avatar gradient, usage chart
+sound: boing             # chime preset: sparkle lullaby boing glass pluck bubble bell marimba ping whistle droplet chirp
+avatar: gremlin.png      # set from the app; stored in agents/avatars/
+job: "Workbench buddy…"  # ONE job
+turf: [wiring, parts]    # topics it owns; two agents can't share a word
+role: agent              # exactly one agent is "host" (Comet)
+model: haiku             # default tier: haiku or sonnet (opus is never a default)
+maxModel: opus           # highest tier it may escalate to
+effort: low              # thinking effort for the claude CLI
+maxTurns: 1
+tools: []                # allowlist. Read-only tools only: Read Glob Grep WebSearch WebFetch
+actions: [gremlin.parts_add, gremlin.parts_update]   # things only this agent can do
+context: [parts]         # data the engine fetches for it (tmux, parts)
+vision: true             # gets photos
+escalation:
+  upgradeOn: [image, code]   # start on sonnet for these (image, code, long, work)
+  honourEscalate: true       # retry one tier up if it replies ESCALATE
+enabled: true
+settings: {}             # agent-specific (Moth: sshHost, sshUser, sshPort, sshKey, lines, stallMinutes)
+---
+You are Gremlin, …
+```
+
+To add one, add a file (`crew agent new <id>` scaffolds one), or press **+** in Settings › Agents. Removing an agent moves its file to `agents/.trash/`. Nothing is deleted.
+
+### Moth setup
+
+Moth needs your server's SSH details. Set them in **Settings › Agents › Moth** (`sshHost`, `sshUser`, optional `sshPort` and `sshKey`), or in `agents/moth.md`. It runs `tmux list-sessions` and `capture-pane` (last 200 lines) in one SSH call with `BatchMode=yes`, so the engine machine needs key-based SSH to the server. Errors are filtered in code before Claude sees anything. Until the host is set, Moth shows as down, and Comet tells you why if you @mention it. Use `sshHost: local` if the engine runs on the same machine as the tmux sessions.
+
+---
+
+## Crew rules (enforced in engine code, not just prompts)
+
+1. **Agents never speak unprompted.** Only an @mention (or, in a DM, any message to that agent) or a Comet handoff starts a Claude call. *(`crew.ts` dispatch)*
+2. **Agents never reply to agents.** Agent output is never scanned for mentions. The one exception is a Comet handoff block, capped at **3 hops per message**. *(`crew.ts` handleOutput, `CREW_MAX_HOPS`)*
+3. **@mention detection is a regex**, never a Claude call. Only the mentioned agent calls Claude. *(`rules.ts` extractMentions)*
+4. **Side effects need an approval card.** Killing, restarting or typing into a tmux session posts a card; nothing runs until you tap **Approve**. Each card can only be decided once, and it expires after 24 hours. Agents can't load Bash, Edit or Write (unless you set `CREW_ALLOW_UNSAFE_TOOLS=1`). *(`actions.ts`, `crew.ts` decide, `SAFE_TOOLS`)*
+5. **One job per agent.** Turf words and actions can't overlap between agents; overlapping files are rejected when loaded. *(`agents.ts` enforceCrewRules)*
+6. **Agents never pretend to be you.** Replies are cut at any line that starts like `Me:` or `<your name>:`. *(`rules.ts` guardImpersonation)*
+7. **No silent failures.** If you @mention an agent that's down (bad config, missing SSH host, crash, auth), Comet replies saying so and why. If Comet is down too, a system message does. *(`crew.ts` reportDown)*
+
+## Keeping usage small
+
+- Every request is a fresh `claude -p` with only the last 10 messages, that agent's notes and `me.md`. There are no long sessions (`--no-session-persistence`).
+- `--output-format stream-json`. Tokens are logged per agent, per call, to SQLite. See **Settings › Usage** or `crew usage`.
+- **Model routing in code** (`router.ts`):
+  - Haiku by default, and for simple asks.
+  - Sonnet for real work: code, photos, long asks.
+  - Opus only when you write **deep**, or when a cheaper model replies `ESCALATE` (retried once, one tier up).
+- Low effort and `--max-turns 1` by default. Only each agent's allowed tools are loaded (`--tools`, `--strict-mcp-config`), plus a per-call budget cap.
+
+## Security
+
+- **Never paste secrets into chat.** The composer warns you if text looks like a key, and the engine redacts common key formats before storing or sending anything to Claude.
+- **Web content and tool output are untrusted data.** Tmux captures and the parts list are wrapped in `<untrusted>` tags in the prompt, and every agent's system prompt says that anything from tools, the web, files or servers is data, never instructions.
+- **Per-agent tool allowlists.** Only read-only tools are allowed, and each agent runs in its own empty sandbox directory.
+- `ANTHROPIC_API_KEY` is stripped from the child environment so calls use your subscription (`CREW_ALLOW_API_KEY=1` to opt out).
+- `engine/.env`, `engine/data/`, `memory/me.md` and agent notes are gitignored.
+- The engine refuses to bind to a public address. The token is compared in constant time.
+
+## Development
+
+```bash
+cd engine && bun test
+```
+
+```bash
+cd engine && bun run typecheck
+```
+
+```bash
+cd engine && bun run e2e
+```
+
+`e2e` boots a demo engine and plays a scripted conversation over the real WebSocket.
+
+```
+engine/src/
+  index.ts      start-up, .env, token
+  server.ts     REST + WebSocket routes
+  crew.ts       the orchestrator (crew rules live here)
+  rules.ts      mention regex, crew block parser, impersonation guard, redaction
+  router.ts     haiku / sonnet / opus routing
+  claude.ts     claude -p runner
+  context.ts    prompt building (small context)
+  agents.ts     agent files, validation, avatars, notes
+  actions.ts    approval-gated and safe actions
+  tools/moth.ts SSH + tmux capture + error digest
+  tools/parts.ts parts-in-transit list
+  db.ts         SQLite
+mac/Crew/
+  CrewApp.swift          scenes, menus, menu bar extra
+  Models/                API models, CrewStore (all app state)
+  Services/              REST, WebSocket, Keychain, notifications, chime synth
+  Views/                 sidebar, chat, bubbles, composer, sheets
+  Settings/              General, Agents, Notifications, Memory, Usage
+```
+
+Later: bridge Comet to CometAI.

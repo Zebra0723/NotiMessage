@@ -1,0 +1,83 @@
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(CrewStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        @Bindable var store = store
+        NavigationSplitView {
+            SidebarView()
+                .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 420)
+        } detail: {
+            Group {
+                if let chat = store.selectedChat {
+                    ChatView(chat: chat)
+                        .id(chat.id)
+                } else {
+                    placeholder
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) { banner }
+            .inspector(isPresented: $store.showInspector) {
+                Group {
+                    if let chat = store.selectedChat {
+                        ChatInfoView(chat: chat).id(chat.id)
+                    } else {
+                        ContentUnavailableView("No Conversation", systemImage: "info.circle")
+                    }
+                }
+                .inspectorColumnWidth(min: 240, ideal: 280, max: 360)
+            }
+        }
+        .frame(minWidth: 720, minHeight: 460)
+        .sheet(isPresented: $store.showNewChat) { NewChatSheet() }
+        .sheet(isPresented: $store.showQuickSwitcher) { QuickSwitcher() }
+    }
+
+    private var placeholder: some View {
+        ContentUnavailableView {
+            Label("No Conversation Selected", systemImage: "bubble.left.and.bubble.right")
+        } description: {
+            Text("Pick a chat on the left, or start a new one.")
+        } actions: {
+            Button("New Message") { store.showNewChat = true }
+                .keyboardShortcut("n", modifiers: .command)
+        }
+    }
+
+    @ViewBuilder private var banner: some View {
+        if store.connection != .connected {
+            bannerRow(
+                icon: store.connection == .connecting ? nil : "bolt.horizontal.circle",
+                text: store.connection.label,
+                tint: .orange
+            ) {
+                Button("Settings…") { openSettings() }
+                Button("Retry") { store.connect() }
+            }
+        } else if let err = store.lastError {
+            bannerRow(icon: "exclamationmark.triangle", text: err, tint: .red) {
+                Button("Dismiss") { store.lastError = nil }
+            }
+        }
+    }
+
+    private func bannerRow<Actions: View>(icon: String?, text: String, tint: Color, @ViewBuilder actions: () -> Actions) -> some View {
+        HStack(spacing: 8) {
+            if let icon {
+                Image(systemName: icon).foregroundStyle(tint)
+            } else {
+                ProgressView().controlSize(.small)
+            }
+            Text(text).lineLimit(2).textSelection(.enabled)
+            Spacer()
+            actions().controlSize(.small)
+        }
+        .font(.callout)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+}
