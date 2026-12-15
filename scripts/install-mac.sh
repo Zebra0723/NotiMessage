@@ -12,7 +12,7 @@ if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 26 ]; then
   exit 1
 fi
 
-URL="https://github.com/Zebra0723/AIFriend/releases/download/latest/NotiMessage-mac.zip"
+URL="https://github.com/Zebra0723/NotiMessage/releases/download/latest/NotiMessage-mac.zip"
 APP="/Applications/NotiMessage.app"
 OLD="/Applications/Crew.app" # what the app was called before
 TMP="$(mktemp -d)"

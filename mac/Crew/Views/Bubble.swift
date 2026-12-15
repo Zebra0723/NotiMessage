@@ -113,8 +113,8 @@ struct SendFlight: Equatable {
     let from: CGRect
 }
 
-/// The iMessage send. The text lifts off exactly where you typed it and turns into a blue bubble with
-/// a tail as it flies up and across into place, while the transcript slides up to make room. Drawn over
+/// The iMessage send. The text lifts off exactly where you typed it, already a blue bubble with a tail,
+/// and flies up and across into place, while the transcript slides up to make room. Drawn over
 /// the conversation; the real bubble stays hidden underneath until this one lands on it.
 ///
 /// The bubble is laid out once, at its final size, and moved as one piece with an offset, so the text
@@ -129,7 +129,6 @@ struct FlyingBubble: View {
     @State private var target: CGRect?
     @State private var latest: CGRect?
     @State private var moved = false
-    @State private var blue = false
 
     private let padLeading: CGFloat = 12
     private let padTrailing: CGFloat = 12 + BubbleMetrics.tail
@@ -142,11 +141,11 @@ struct FlyingBubble: View {
                 let dx = flight.from.minX - padLeading - target.minX
                 let dy = flight.from.minY - padVertical - target.minY
                 MessageBubbleShape(mine: true, tail: true)
-                    .fill(Color.myBubble.opacity(blue ? 1 : 0))
+                    .fill(Color.myBubble)
                     .overlay(alignment: .topLeading) {
                         MarkdownText(text: flight.text, isMine: true)
                             .font(.system(size: 13.5))
-                            .foregroundStyle(blue ? Color.white : Color.primary)
+                            .foregroundStyle(Color.white)
                             .frame(width: max(target.width - padLeading - padTrailing + 1, 1), alignment: .leading)
                             .padding(.top, padVertical)
                             .padding(.leading, padLeading)
@@ -180,8 +179,8 @@ struct FlyingBubble: View {
         }
     }
 
+    /// Blue from the first frame, like Messages: the bubble leaves the field already sent.
     private func takeOff() {
-        withAnimation(.easeOut(duration: 0.2)) { blue = true }
         withAnimation(.bubbleSend, completionCriteria: .logicallyComplete) {
             moved = true
         } completion: {

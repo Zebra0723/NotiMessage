@@ -100,6 +100,6 @@ jobs:
             --title "NotiMessage for Mac, version $VERSION" \
             --notes "Install or update: paste this into Terminal:
 
-          bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/AIFriend/HEAD/scripts/install-mac.sh)
+          bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/NotiMessage/HEAD/scripts/install-mac.sh)
 
           For Apple silicon Macs (M1 and later). Version $VERSION, built from ${{ github.sha }}."

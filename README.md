@@ -22,12 +22,12 @@ The crew you start with:
 Paste this into Terminal. It quits the app if it's open, downloads the newest build, puts **NotiMessage** in Applications and opens it. Your chats, agents and settings are kept. If you had it as Crew.app (its old name), the installer replaces it; drag NotiMessage into the Dock if the old icon was there.
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/AIFriend/HEAD/scripts/install-mac.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/NotiMessage/HEAD/scripts/install-mac.sh)
 ```
 
 That's it: no Xcode, no Terminal windows to keep open. The engine is built into the app and runs while NotiMessage is open. Everything it stores (agents, memory, chats, photos, tokens) lives in `~/Library/Application Support/Crew`.
 
-To install by hand instead, download `NotiMessage-mac.zip` from the [`latest` release](https://github.com/Zebra0723/AIFriend/releases/tag/latest), unzip it, drag **NotiMessage** into Applications, then run `xattr -cr /Applications/NotiMessage.app` once.
+To install by hand instead, download `NotiMessage-mac.zip` from the [`latest` release](https://github.com/Zebra0723/NotiMessage/releases/tag/latest), unzip it, drag **NotiMessage** into Applications, then run `xattr -cr /Applications/NotiMessage.app` once.
 
 Every push builds a new version with GitHub Actions (`.github/workflows/build-mac.yml`). Settings › General shows which version you have. Crew needs an Apple silicon Mac (M1 or later) on macOS 26 (Tahoe) or newer.
 
@@ -60,7 +60,7 @@ Drag photos onto a chat to attach them (Gremlin can see them). Hover over a bubb
 On the server:
 
 ```bash
-git clone https://github.com/Zebra0723/AIFriend.git ~/AIFriend && cd ~/AIFriend/engine && bun install
+git clone https://github.com/Zebra0723/NotiMessage.git ~/NotiMessage && cd ~/NotiMessage/engine && bun install
 ```
 
 Set `CREW_HOST=tailscale` in `engine/.env`. The engine then binds **only** to the server's Tailscale address (100.x.y.z). Public addresses are refused unless you set `CREW_ALLOW_PUBLIC=1`.
@@ -180,11 +180,11 @@ How it behaves:
 Run the engine from the repo (needs [Bun](https://bun.sh)). Demo mode uses a fake `claude`:
 
 ```bash
-cd ~/AIFriend/engine && bun install && bun run dev
+cd ~/NotiMessage/engine && bun install && bun run dev
 ```
 
 ```bash
-~/AIFriend/engine/bin/crew token
+~/NotiMessage/engine/bin/crew token
 ```
 
 To use it from the app, choose **On my server** in Settings › General with `http://127.0.0.1:4747` and that token. Choosing that stops the app's built-in engine, which uses the same port. Start the repo engine after switching.
@@ -192,7 +192,7 @@ To use it from the app, choose **On my server** in Settings › General with `ht
 To build the app yourself, open `mac/Crew.xcodeproj` in Xcode and press ⌘R (signing is "Sign to Run Locally"). A local build has no built-in engine unless you first run:
 
 ```bash
-cd ~/AIFriend/engine && bun build --compile --target=bun-darwin-arm64 ./src/cli.ts --outfile ../mac/Crew/Engine/crew-engine
+cd ~/NotiMessage/engine && bun build --compile --target=bun-darwin-arm64 ./src/cli.ts --outfile ../mac/Crew/Engine/crew-engine
 ```
 
 The app icon is drawn by `scripts/make-icon.py` (needs Pillow and numpy); run it to regenerate every size.
