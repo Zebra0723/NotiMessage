@@ -19,53 +19,59 @@ The crew you start with:
 
 ## 1. Try it in demo mode (2 minutes, no Claude usage)
 
-Demo mode uses a fake `claude` and a fake tmux capture, so you can click around without spending anything.
+Demo mode uses a fake `claude` and a fake tmux capture, so you can click around without spending anything. Every path below starts with `~/AIFriend`, so the commands work from any folder.
+
+Download the code to your Mac:
+
+```bash
+git clone https://github.com/Zebra0723/AIFriend.git ~/AIFriend
+```
+
+Install Bun (skip if `bun --version` already works), then open a new Terminal window so it's on your PATH:
 
 ```bash
 curl -fsSL https://bun.sh/install | bash
 ```
 
+Start the engine. Leave this window open: it's the engine running.
+
 ```bash
-cd engine && bun install
+cd ~/AIFriend/engine && bun install && bun run dev
 ```
 
-```bash
-bun run dev
-```
-
-The first start writes `engine/.env` with a fresh `CREW_TOKEN`. Show it with:
+The first start writes `~/AIFriend/engine/.env` with a fresh `CREW_TOKEN`. In a **second** Terminal window, show it with:
 
 ```bash
-engine/bin/crew token
+~/AIFriend/engine/bin/crew token
 ```
 
 Then build the app (section 3), and in **Crew › Settings › General** set the URL to `http://127.0.0.1:4747` and paste the token.
 
 ## 2. Run it for real
 
-You need the [Claude Code CLI](https://code.claude.com/docs) on the engine machine (`claude --version` should work).
+You need the [Claude Code CLI](https://code.claude.com/docs) on the engine machine (`claude --version` should work). Stop the demo engine first (Ctrl-C in its window).
 
 ```bash
-engine/bin/crew login
+~/AIFriend/engine/bin/crew login
 ```
 
 This runs `claude setup-token` (sign in with your Claude subscription in the browser), saves the token as `CLAUDE_CODE_OAUTH_TOKEN` in `engine/.env` (mode 600, gitignored), and restarts the engine.
 
 ```bash
-engine/bin/crew start
+~/AIFriend/engine/bin/crew start
 ```
 
 ```bash
-engine/bin/crew doctor
+~/AIFriend/engine/bin/crew doctor
 ```
 
 `doctor` checks the claude CLI, both tokens, every agent file, Moth's SSH, and what address the engine is bound to.
 
-Tip: `ln -s "$PWD/engine/bin/crew" ~/.local/bin/crew` puts `crew` on your PATH.
+Tip: `mkdir -p ~/.local/bin && ln -s ~/AIFriend/engine/bin/crew ~/.local/bin/crew` puts `crew` on your PATH (if `~/.local/bin` is on it).
 
 ## 3. Build the Mac app
 
-1. Open `mac/Crew.xcodeproj` in Xcode 26 or later.
+1. Open `~/AIFriend/mac/Crew.xcodeproj` in Xcode 26 or later (or run `open ~/AIFriend/mac/Crew.xcodeproj`).
 2. Pick the **Crew** scheme and **My Mac**, then press ⌘R.
 
 Signing is already set to **Sign to Run Locally** (ad-hoc), so you don't need a developer account or team. Notes:
