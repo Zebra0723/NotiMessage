@@ -332,6 +332,68 @@ describe("chat features", () => {
     expect(existsSync(join(e.dir, "data", ".trash", set.photo!))).toBe(true);
     expect((await fetch(`${e.base}/chats/${g.id}/photo`, { headers: { Authorization: `Bearer ${e.token}` } })).status).toBe(404);
   });
+
+  describe("who I'm talking to in a group (no need to @mention every time)", () => {
+    const senders = (msgs: MessageDTO[]) => msgs.filter((m) => m.kind === "text").map((m) => m.sender).sort();
+    const focusOf = (id: string) => e.crew.store.getChat(id)!.focus;
+    let duo: ChatDTO;
+
+    test("a new group talks to nobody until I pick someone", async () => {
+      duo = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["gremlin", "moth"] })).data;
+      expect(duo.focus).toEqual([]);
+      expect(await say(duo, "hello?")).toEqual([]);
+    });
+    test("after @gremlin, my next messages go to Gremlin only", async () => {
+      expect(senders(await say(duo, "@gremlin hi"))).toEqual(["gremlin"]);
+      expect(focusOf(duo.id)).toEqual(["gremlin"]);
+      const { data: mine } = await api<MessageDTO>("POST", `/chats/${duo.id}/messages`, { text: "and another thing" });
+      expect(mine.mentions).toEqual(["gremlin"]);
+      await e.crew.idle();
+      const after = (await api<MessageDTO[]>("GET", `/chats/${duo.id}/messages`)).data.filter((m) => m.seq > mine.seq);
+      expect(senders(after)).toEqual(["gremlin"]);
+    });
+    test("@moth switches to Moth", async () => {
+      expect(senders(await say(duo, "@moth update?"))).toEqual(["moth"]);
+      expect(senders(await say(duo, "thanks"))).toEqual(["moth"]);
+    });
+    test("replying to an agent's bubble goes to that agent and switches to them", async () => {
+      const msgs = (await api<MessageDTO[]>("GET", `/chats/${duo.id}/messages`)).data;
+      const gremlins = msgs.filter((m) => m.sender === "gremlin").pop()!;
+      expect(senders(await say(duo, "what about this one", { replyTo: gremlins.id }))).toEqual(["gremlin"]);
+      expect(focusOf(duo.id)).toEqual(["gremlin"]);
+    });
+    test("an @name of someone who isn't here never falls back to who I'm talking to", async () => {
+      const after = await say(duo, "@comet you there?");
+      expect(senders(after)).toEqual([]);
+      expect(after.map((m) => m.sender)).toEqual(["system"]);
+      expect(focusOf(duo.id)).toEqual(["gremlin"]);
+    });
+    test("@all asks everyone once, then I'm back to who I was talking to", async () => {
+      expect(senders(await say(duo, "@all hey"))).toEqual(["gremlin", "moth"]);
+      expect(focusOf(duo.id)).toEqual(["gremlin"]);
+      expect(senders(await say(duo, "ok"))).toEqual(["gremlin"]);
+    });
+    test("the app can choose who I'm talking to, including nobody or everyone", async () => {
+      expect((await api("PATCH", `/chats/${duo.id}`, { focus: ["comet"] })).status).toBe(400);
+      expect((await api<ChatDTO>("PATCH", `/chats/${duo.id}`, { focus: [] })).data.focus).toEqual([]);
+      expect(await say(duo, "thinking out loud")).toEqual([]);
+      expect((await api<ChatDTO>("PATCH", `/chats/${duo.id}`, { focus: ["moth", "gremlin"] })).data.focus).toEqual(["moth", "gremlin"]);
+      expect(senders(await say(duo, "both of you"))).toEqual(["gremlin", "moth"]);
+      const dm = e.crew.store.findDm("moth") ?? e.crew.store.getChat(e.crew.createChat({ kind: "dm", members: ["moth"] }).id)!;
+      expect((await api("PATCH", `/chats/${dm.id}`, { focus: [] })).status).toBe(400);
+    });
+    test("removing someone from the group stops my messages going to them", async () => {
+      const c = (await api<ChatDTO>("PATCH", `/chats/${duo.id}`, { members: ["moth"] })).data;
+      expect(c.focus).toEqual(["moth"]);
+    });
+    test("after a Comet handoff, my follow-ups go to whoever Comet passed it to", async () => {
+      const pair = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["comet", "moth"] })).data;
+      expect((await say(pair, "@comet what happened overnight?")).map((m) => m.sender)).toEqual(["comet", "moth"]);
+      expect(focusOf(pair.id)).toEqual(["moth"]);
+      expect(senders(await say(pair, "which one broke?"))).toEqual(["moth"]);
+    });
+  });
+
   test("agents can be customised and created from the app API", async () => {
     const p = await api<{ name: string; color: string; emoji: string }>("PATCH", "/agents/gremlin", { name: "Sparky", color: "#ff0000", emoji: "⚡️" });
     expect(p.data).toMatchObject({ name: "Sparky", color: "#FF0000", emoji: "⚡️" });

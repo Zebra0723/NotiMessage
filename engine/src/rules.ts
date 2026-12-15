@@ -1,6 +1,7 @@
 // Crew rules that are enforced in code (never left to a prompt).
 //
-//  1. Agents never speak unprompted: only an @mention (or a DM) or a Comet handoff invokes an agent.
+//  1. Agents never speak unprompted: only my message to them invokes an agent (an @mention, a reply to
+//     their bubble, their DM, or a group message while I'm talking to them; see Crew.route), or a Comet handoff.
 //  2. Agents never reply to other agents: agent output is NEVER scanned for @mentions.
 //     Only the host (Comet) can hand off, max CREW_MAX_HOPS per user message.
 //  3. @mention detection is this regex code. No model call.

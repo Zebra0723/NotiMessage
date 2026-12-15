@@ -511,6 +511,12 @@ final class CrewStore {
         replaceChat(c)
     }
 
+    /// Choose who my messages without an @name go to in a group. Shown at once; the engine confirms.
+    func setFocus(_ chatId: String, _ agentIds: [String]) {
+        if let i = chats.firstIndex(where: { $0.id == chatId }) { chats[i].focus = agentIds }
+        updateChat(chatId, ["focus": agentIds])
+    }
+
     private func replaceChat(_ c: Chat) {
         if let i = chats.firstIndex(where: { $0.id == c.id }) { chats[i] = c }
     }

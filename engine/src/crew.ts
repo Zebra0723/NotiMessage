@@ -75,7 +75,7 @@ export class Crew {
       chatId: chat.id,
       sender: "system",
       kind: "system",
-      text: "Welcome to Crew! Agents only reply when you @mention them, or @all for everyone in the chat. Try “@comet what can you all do?”. Change anyone's photo, name and colour in Settings › Agents, and a group's name and photo in its details (ⓘ).",
+      text: "Welcome to Crew! Agents only answer when you talk to them. @mention someone to start, and your next messages go to them too (the picture in the message box shows who), or @all for everyone. Try “@comet what can you all do?”. Change anyone's photo, name and colour in Settings › Agents, and a group's name and photo in its details (ⓘ).",
     });
     this.emitMessage(m);
   }
@@ -163,6 +163,13 @@ export class Crew {
       next.members = members;
       // An unnamed group keeps showing who's in it.
       if (chat.title === this.autoTitle(chat.members)) next.title = this.autoTitle(members);
+    }
+    if (Array.isArray(patch.focus)) {
+      if (chat.kind === "dm") throw new HttpError(400, "a DM always goes to its agent");
+      const members = next.members ?? chat.members;
+      const focus = [...new Set(patch.focus.map(String))];
+      for (const f of focus) if (!members.includes(f)) throw new HttpError(400, `${this.name(f)} isn't in this group`);
+      next.focus = focus;
     }
     if (typeof patch.title === "string") {
       // Clearing a group's name goes back to its members' names.
@@ -280,14 +287,15 @@ export class Crew {
     const replyTo = typeof input.replyTo === "string" && this.store.getMessage(input.replyTo)?.chatId === chatId ? input.replyTo : null;
     const { text, redacted } = redactSecrets(rawText);
     const mentions = extractMentions(text, this.agents.mentionTargets());
-    const mentioned = mentions.all ? [...new Set([...mentions.ids, ...chat.members])] : mentions.ids;
-    const msg = this.store.addMessage({ id, chatId, sender: "me", text, replyTo, attachments, mentions: mentioned });
+    const route = this.route(chat, mentions, replyTo ? this.store.getMessage(replyTo) : null);
+    const msg = this.store.addMessage({ id, chatId, sender: "me", text, replyTo, attachments, mentions: route.targets });
+    if (route.focus) this.setFocus(chat, route.focus, false);
     this.emitMessage(msg);
     this.emitChat(chatId);
     if (redacted) {
       this.note(chat, `🔒 Crew redacted ${redacted === 1 ? "something that looks" : `${redacted} things that look`} like a secret before anyone saw it. If it was real, rotate it.`);
     }
-    const work = this.dispatch(chat, msg, mentions).catch((e) => {
+    const work = this.dispatch(chat, msg, mentions, route.targets).catch((e) => {
       this.note(chat, `Crew engine error: ${(e as Error).message}`);
     });
     this.inflight.add(work);
@@ -296,11 +304,39 @@ export class Crew {
   }
 
   /**
-   * Rules 1, 3, 7 & 8: only mentioned members (or the DM's agent) are called; nobody else speaks.
+   * Who my message is for, decided in code before anyone is called (rules 1, 3 & 8):
+   *  - in a DM: its agent;
+   *  - @names of people in the group: them, and they become who I'm talking to here;
+   *  - @all: everyone in the group (except agents I've switched off), once;
+   *  - a reply to an agent's bubble: that agent, who becomes who I'm talking to;
+   *  - no @name at all: whoever I'm talking to in this group (the app shows who), or nobody.
+   * An @name of someone who isn't here, or of nobody, never falls back to anyone: it gets a note.
+   */
+  route(chat: Chat, mentions: Mentions, replyTo: Message | null): { targets: string[]; focus: string[] | null } {
+    if (chat.kind === "dm") return { targets: [chat.members[0]!], focus: null };
+    const named = mentions.ids.filter((id) => chat.members.includes(id));
+    if (mentions.all) {
+      const everyone = chat.members.filter((id) => this.agents.get(id)?.config.enabled !== false);
+      return { targets: [...new Set([...named, ...everyone])], focus: named.length ? named : null };
+    }
+    if (named.length) return { targets: named, focus: named };
+    if (mentions.ids.length || mentions.unknown.length) return { targets: [], focus: null };
+    if (replyTo && replyTo.sender !== "me" && chat.members.includes(replyTo.sender)) return { targets: [replyTo.sender], focus: [replyTo.sender] };
+    return { targets: chat.focus.filter((id) => chat.members.includes(id)), focus: null };
+  }
+
+  /** Change who I'm talking to in a group. */
+  private setFocus(chat: Chat, focus: string[], emit = true): void {
+    if (chat.kind !== "group" || (focus.length === chat.focus.length && focus.every((f, i) => chat.focus[i] === f))) return;
+    chat.focus = this.store.updateChat(chat.id, { focus })!.focus;
+    if (emit) this.emitChat(chat.id);
+  }
+
+  /**
+   * Rules 1, 3, 7 & 8: only the people my message is for are called (see route); nobody else speaks.
    * Mentioning someone who isn't in the chat never brings them in: I add people in the chat's details.
    */
-  private async dispatch(chat: Chat, msg: Message, mentions: Mentions): Promise<void> {
-    let targets: string[];
+  private async dispatch(chat: Chat, msg: Message, mentions: Mentions, targets: string[]): Promise<void> {
     const outside = mentions.ids.filter((id) => !chat.members.includes(id));
     const names = joinNames(outside.map((o) => this.name(o)));
     const notHere = (where: string) =>
@@ -309,14 +345,10 @@ export class Crew {
         : `${names} isn't in this ${where}, so that message didn't reach ${names}.`;
     const them = outside.length > 1 ? "them" : names;
     if (chat.kind === "dm") {
-      targets = [chat.members[0]!];
       if (outside.length) this.note(chat, `${notHere("conversation")} Start a group (⌘N) to talk to ${them} together.`);
     } else {
-      // @all: everyone in this chat, except agents I've switched off.
-      const everyone = mentions.all ? chat.members.filter((id) => this.agents.get(id)?.config.enabled !== false) : [];
-      targets = [...new Set([...mentions.ids.filter((id) => chat.members.includes(id)), ...everyone])];
       if (outside.length) this.note(chat, `${notHere("group")} You can add ${them} in the group's details (ⓘ).`);
-      if (mentions.all && !everyone.length) this.note(chat, "Everyone in this group is switched off in Settings › Agents, so nobody saw that.");
+      if (mentions.all && !targets.length) this.note(chat, "Everyone in this group is switched off in Settings › Agents, so nobody saw that.");
     }
     if (mentions.unknown.length) {
       const here = chat.kind === "group" ? `In this group: ${[...chat.members.map((m) => `@${m}`), "@all"].join(", ")}.` : "";
@@ -551,6 +583,8 @@ export class Crew {
         break;
       }
       opts.budget.hops++;
+      // Whoever Comet passed it to is who I'm talking to now, so my follow-ups go to them.
+      this.setFocus(chat, [target.config.id]);
       await this.invoke(target.config.id, chat, trigger, { budget: opts.budget, hop: opts.hop + 1, handoff: { from: agent.name, task: h.task || trigger.text } });
     }
   }

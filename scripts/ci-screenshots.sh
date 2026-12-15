@@ -115,8 +115,11 @@ PY
 curl -sf -X PUT "$BASE/chats/$LAB/photo" -H "Authorization: Bearer $TOKEN" -H "Content-Type: image/png" --data-binary @"$PHOTO" | jq -r '"group photo: \(.photo)"'
 say "$LAB" "@comet can you check the servo order?" >/dev/null; sleep 2
 say "$LAB" "@all morning! where are we at?" >/dev/null; sleep 5
-echo "Flex Hand Lab (members: $(api GET /chats | jq -r --arg id "$LAB" '.[] | select(.id == $id) | .members | join(", ")')):"
-api GET "/chats/$LAB/messages?limit=10" | jq -r '.[] | "  \(.sender) [\(.kind)] \(.text[0:110])"'
+# @gremlin once, then a follow-up with no @name: only Gremlin answers it.
+say "$LAB" "@gremlin which servo for the index finger?" >/dev/null; sleep 3
+say "$LAB" "and the thumb?" >/dev/null; sleep 3
+echo "Flex Hand Lab (members: $(api GET /chats | jq -r --arg id "$LAB" '.[] | select(.id == $id) | .members | join(", ")'); talking to: $(api GET /chats | jq -r --arg id "$LAB" '.[] | select(.id == $id) | .focus | join(", ")')):"
+api GET "/chats/$LAB/messages?limit=20" | jq -r '.[] | "  \(.sender) [\(.kind)] \(.text[0:110])"'
 quit_app
 launch
 osascript -e 'tell application "NotiMessage" to activate' -e 'delay 0.4' \

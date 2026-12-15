@@ -201,6 +201,8 @@ struct Chat: Codable, Identifiable, Hashable {
     var lastReadSeq: Int
     /// A group's own photo (a file name that changes with every new photo), or nil.
     var photo: String?
+    /// Who I'm talking to in a group: my messages without an @name go to them (nobody if empty).
+    var focus: [String]?
     var createdAt: Double
     var updatedAt: Double
     var unread: Int

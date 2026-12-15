@@ -95,18 +95,52 @@ struct ComposerView: View {
         return agents + (everyone ? [MentionSuggestion.everyone] : [])
     }
 
-    /// Agents @mentioned in the draft who aren't in this chat (they won't see it).
-    private var outsiders: [Agent] {
+    /// What the draft's @names say, read the way the engine reads them. A handle still being typed
+    /// (the autocomplete is open) doesn't count yet.
+    private var addressed: Addressed {
+        var draft = text
+        if mentionQuery != nil, let r = draft.range(of: "@[A-Za-z0-9_-]*$", options: .regularExpression) { draft = String(draft[..<r.lowerBound]) }
         let pattern = #/(?:^|[^\w@./])@([A-Za-z][A-Za-z0-9_-]{0,31})/#
         let key: (String) -> String = { $0.lowercased().replacingOccurrences(of: "[\\s_-]+", with: "", options: .regularExpression) }
-        var found: [Agent] = []
-        for m in text.matches(of: pattern) {
-            let handle = key(String(m.output.1))
-            guard let a = store.agents.first(where: { key($0.id) == handle || key($0.name) == handle }),
-                  !chat.members.contains(a.id), !found.contains(where: { $0.id == a.id }) else { continue }
-            found.append(a)
+        var out = Addressed()
+        for m in draft.matches(of: pattern) {
+            let handle = key(String(m.output.1).replacingOccurrences(of: "[-_]+$", with: "", options: .regularExpression))
+            if handle == "all" || handle == "everyone" { out.all = true; continue }
+            guard let a = store.agents.first(where: { key($0.id) == handle || key($0.name) == handle }) else { out.unknown = true; continue }
+            if chat.members.contains(a.id) {
+                if !out.members.contains(where: { $0.id == a.id }) { out.members.append(a) }
+            } else if !out.outsiders.contains(where: { $0.id == a.id }) {
+                out.outsiders.append(a)
+            }
         }
-        return found
+        return out
+    }
+
+    /// Agents @mentioned in the draft who aren't in this chat (they won't see it).
+    private var outsiders: [Agent] { addressed.outsiders }
+
+    /// Who will answer if I send this now. The same rule as the engine's (route in crew.ts):
+    /// @names, else the agent whose bubble I'm replying to, else whoever I'm talking to in this group.
+    private var recipients: [Agent] {
+        if chat.isDM { return chat.members.map { store.agent($0) } }
+        let a = addressed
+        if a.all { return chat.members.map { store.agent($0) }.filter(\.enabled) }
+        if !a.members.isEmpty { return a.members }
+        if a.any { return [] }
+        if let r = store.replyingTo[chat.id], !r.isMine, chat.members.contains(r.sender) { return [store.agent(r.sender)] }
+        return (chat.focus ?? []).filter { chat.members.contains($0) }.map { store.agent($0) }
+    }
+
+    private var placeholder: String {
+        if chat.isDM { return "Message" }
+        let r = recipients
+        if r.isEmpty { return "Message · @mention someone to start" }
+        if r.count > 1 && r.count == chat.members.count { return "Message everyone" }
+        return "Message " + ComposerView.names(r.map(\.name))
+    }
+
+    static func names(_ names: [String]) -> String {
+        names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : (names.first ?? "")
     }
 
     private var canSend: Bool {
@@ -117,8 +151,9 @@ struct ComposerView: View {
         text.range(of: ComposerView.secretPattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    /// A group message that nobody would answer: no @name and nobody picked to talk to.
     private var nobodyMentioned: Bool {
-        !chat.isDM && !text.trimmingCharacters(in: .whitespaces).isEmpty && !text.contains("@")
+        !chat.isDM && !text.trimmingCharacters(in: .whitespaces).isEmpty && !addressed.any && recipients.isEmpty
     }
 
     private var hasAccessory: Bool {
@@ -142,7 +177,7 @@ struct ComposerView: View {
                     } else if !outsiders.isEmpty {
                         outsidersNote
                     } else if nobodyMentioned {
-                        Text("Nobody is @mentioned, so nobody will reply. Type @ to pick someone, or @all for everyone.")
+                        Text("Nobody will answer this. Type @ to pick someone (they'll get your next messages too), or @all for everyone.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -192,9 +227,41 @@ struct ComposerView: View {
         .help("Add photos (or drag them into the chat)")
     }
 
+    @State private var showTalkingTo = false
+
+    /// Groups: a small picture of who's answering, at the start of the field. Click to change.
+    private var talkingToButton: some View {
+        let r = recipients
+        return Button { showTalkingTo.toggle() } label: {
+            Group {
+                if r.isEmpty {
+                    Image(systemName: "person.crop.circle.badge.questionmark")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.secondary)
+                } else if r.count == 1 {
+                    AgentAvatar(agent: r[0], size: 22)
+                } else {
+                    ZStack {
+                        AgentAvatar(agent: r[1], size: 17).offset(x: 4, y: -3)
+                        AgentAvatar(agent: r[0], size: 17)
+                            .overlay(Circle().stroke(Color(nsColor: .textBackgroundColor), lineWidth: 1.2))
+                            .offset(x: -3, y: 3)
+                    }
+                }
+            }
+            .frame(width: 24, height: 34)
+            .contentShape(Rectangle())
+            .animation(.snappy(duration: 0.2), value: r.map(\.id))
+        }
+        .buttonStyle(.plain)
+        .help(r.isEmpty ? "Choose who you're talking to" : "Talking to \(ComposerView.names(r.map(\.name))). Click to change.")
+        .popover(isPresented: $showTalkingTo, arrowEdge: .top) { TalkingToPicker(chatId: chat.id) }
+    }
+
     private var field: some View {
         HStack(alignment: .bottom, spacing: 6) {
-            TextField("Message", text: $text, axis: .vertical)
+            if !chat.isDM { talkingToButton }
+            TextField(placeholder, text: $text, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5))
                 .lineLimit(1...10)
@@ -247,7 +314,7 @@ struct ComposerView: View {
                 .transition(.opacity)
             }
         }
-        .padding(.leading, 14)
+        .padding(.leading, chat.isDM ? 14 : 7)
         .padding(.trailing, 6)
         .frame(minHeight: 34)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
@@ -277,7 +344,7 @@ struct ComposerView: View {
     /// "Comet isn't in this group": they won't see the message unless I add them first.
     private var outsidersNote: some View {
         let names = outsiders.map(\.name)
-        let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names[0]
+        let list = ComposerView.names(names)
         let isAre = names.count > 1 ? "aren't" : "isn't"
         return HStack(spacing: 8) {
             Label("\(list) \(isAre) in this \(chat.isDM ? "conversation" : "group"), so this won't reach \(names.count > 1 ? "them" : list).",
@@ -386,6 +453,99 @@ struct ComposerView: View {
             }
         }
         .frame(height: 66)
+    }
+}
+
+/// The @names in a draft, sorted the way the engine sorts them.
+private struct Addressed {
+    var members: [Agent] = []
+    var outsiders: [Agent] = []
+    var unknown = false
+    var all = false
+    /// Any @name at all, so the message won't fall back to whoever I'm talking to.
+    var any: Bool { !members.isEmpty || !outsiders.isEmpty || unknown || all }
+}
+
+/// Who my messages without an @name go to in this group. Typing @someone changes it too.
+private struct TalkingToPicker: View {
+    @Environment(CrewStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let chatId: String
+
+    var body: some View {
+        if let chat = store.chat(chatId) {
+            let focus = (chat.focus ?? []).filter { chat.members.contains($0) }
+            let everyone = chat.members.count > 1 && focus.count == chat.members.count
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Messages without an @name go to")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+                    .padding(.bottom, 3)
+                ForEach(chat.members, id: \.self) { id in
+                    let a = store.agent(id)
+                    PickerRow(title: a.name,
+                              subtitle: a.isHost ? "Answers, or passes it to whoever's job it is" : a.job,
+                              selected: !everyone && focus.contains(id)) {
+                        AgentAvatar(agent: a, size: 24, showStatus: true)
+                    } action: { choose(chat, [id]) }
+                }
+                Divider().padding(.vertical, 3)
+                if chat.members.count > 1 {
+                    PickerRow(title: "Everyone in this group", subtitle: "Same as starting with @all", selected: everyone) {
+                        ChatAvatar(chat: chat, size: 24)
+                    } action: { choose(chat, chat.members) }
+                }
+                PickerRow(title: "Nobody", subtitle: "Only people I @mention answer", selected: focus.isEmpty) {
+                    Image(systemName: "person.crop.circle.badge.questionmark")
+                        .font(.system(size: 20))
+                        .foregroundStyle(.secondary)
+                } action: { choose(chat, []) }
+            }
+            .padding(6)
+            .frame(width: 300)
+        }
+    }
+
+    private func choose(_ chat: Chat, _ ids: [String]) {
+        store.setFocus(chat.id, ids)
+        dismiss()
+    }
+}
+
+private struct PickerRow<Leading: View>: View {
+    let title: String
+    var subtitle: String?
+    let selected: Bool
+    @ViewBuilder let leading: () -> Leading
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                leading().frame(width: 24, height: 24)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).fontWeight(.medium)
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 6)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.myBubble)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(hovering ? Color.primary.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
 }
 

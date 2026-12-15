@@ -120,6 +120,19 @@ You are Gremlin, …
 
 To add one, add a file (`crew agent new <id>` scaffolds one), or press **+** in Settings › Agents. Removing an agent moves its file to `agents/.trash/`. Nothing is deleted.
 
+### Talking in a group
+
+You don't have to @mention someone in every message:
+
+- **@gremlin** once, and your next messages in that group go to Gremlin until you @mention someone else. The message box says who will answer ("Message Gremlin"), and their picture sits at the start of the field.
+- **Click that picture** to pick who you're talking to: one agent, everyone, or nobody (then only people you @mention answer).
+- **Reply to an agent's bubble** to talk to them.
+- **@all** asks everyone in the group once.
+- When **Comet hands something to Moth**, your follow-ups go to Moth.
+- An @name of someone who isn't in the group never falls back to anyone. You get a note instead.
+
+A new group talks to nobody until you pick someone.
+
 ### Moth setup
 
 Moth needs your server's SSH details. Set them in **Settings › Agents › Moth** (`sshHost`, `sshUser`, optional `sshPort` and `sshKey`), or in `agents/moth.md`. It runs `tmux list-sessions` and `capture-pane` (last 200 lines) in one SSH call with `BatchMode=yes`, so the engine machine needs key-based SSH to the server. Errors are filtered in code before Claude sees anything. Until the host is set, Moth shows as down, and Comet tells you why if you @mention it. Use `sshHost: local` if the engine runs on the same machine as the tmux sessions.
@@ -158,7 +171,7 @@ How it behaves:
 
 ## Crew rules (enforced in engine code, not just prompts)
 
-1. **Agents never speak unprompted.** Only an @mention (or, in a DM, any message to that agent) or a Comet handoff starts a Claude call. *(`crew.ts` dispatch)*
+1. **Agents never speak unprompted.** Only your message to an agent starts a Claude call: an @mention, a reply to their bubble, any message in their DM, or a group message while you're talking to them (see below). A Comet handoff also counts. *(`crew.ts` route, dispatch)*
 2. **Agents never reply to agents.** Agent output is never scanned for mentions. The one exception is a Comet handoff block, capped at **3 hops per message**. *(`crew.ts` handleOutput, `CREW_MAX_HOPS`)*
 3. **@mention detection is a regex**, never a Claude call. Only the mentioned agent calls Claude. `@all` (or `@everyone`) asks everyone in that chat, except agents you've switched off, so no agent can be named All or Everyone. *(`rules.ts` extractMentions)*
 4. **Side effects need an approval card.** Killing, restarting or typing into a tmux session posts a card; nothing runs until you tap **Approve**. Each card can only be decided once, and it expires after 24 hours. Agents can't load Bash, Edit or Write (unless you set `CREW_ALLOW_UNSAFE_TOOLS=1`). *(`actions.ts`, `crew.ts` decide, `SAFE_TOOLS`)*

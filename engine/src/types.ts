@@ -76,6 +76,7 @@ export interface ChatRow {
   archived: number;
   last_read_seq: number;
   photo: string | null; // file name in data/chat-photos (groups only)
+  focus: string; // JSON array: who my messages without an @name go to (groups only)
   created_at: number;
   updated_at: number;
 }
@@ -91,6 +92,8 @@ export interface Chat {
   lastReadSeq: number;
   /** A group's own photo: a file name in data/chat-photos that changes with every new photo, so it doubles as a cache key. */
   photo: string | null;
+  /** Who I'm talking to in a group: my messages with no @name go to them. Set by my @mentions, my replies to an agent's bubble, a Comet handoff, or the app. */
+  focus: string[];
   createdAt: number;
   updatedAt: number;
 }

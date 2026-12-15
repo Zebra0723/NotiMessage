@@ -125,7 +125,7 @@ struct NewChatSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("New Message").font(.headline)
-            Text(isGroup ? "A group chat. Agents only reply when you @mention them."
+            Text(isGroup ? "A group chat. @mention someone to start talking to them, or @all for everyone."
                          : "Pick one agent for a direct message, or several for a group.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
