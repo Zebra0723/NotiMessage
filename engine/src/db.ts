@@ -180,8 +180,8 @@ export class Store {
     };
   }
 
-  createChat(input: { kind: "group" | "dm"; title: string; members: string[] }): Chat {
-    const now = Date.now();
+  createChat(input: { kind: "group" | "dm"; title: string; members: string[]; at?: number }): Chat {
+    const now = input.at ?? Date.now();
     const id = newId("chat");
     this.db
       .query(`INSERT INTO chats (id, kind, title, members, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`)
@@ -194,8 +194,11 @@ export class Store {
     return r ? this.chatFromRow(r) : null;
   }
 
-  findDm(agentId: string): Chat | null {
-    const rows = this.db.query(`SELECT * FROM chats WHERE kind = 'dm' AND archived = 0`).all() as ChatRow[];
+  /** The agent's DM. With includeArchived, also one the user deleted. */
+  findDm(agentId: string, includeArchived = false): Chat | null {
+    const rows = this.db
+      .query(`SELECT * FROM chats WHERE kind = 'dm' ${includeArchived ? "" : "AND archived = 0"} ORDER BY archived ASC, updated_at DESC`)
+      .all() as ChatRow[];
     const r = rows.find((row) => {
       const m = parseJson<string[]>(row.members, []);
       return m.length === 1 && m[0] === agentId;

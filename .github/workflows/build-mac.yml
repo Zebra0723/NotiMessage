@@ -38,7 +38,7 @@ jobs:
           sudo xcode-select -s "$XCODE"
           xcodebuild -version
 
-      - name: Build Crew.app
+      - name: Build NotiMessage.app
         run: |
           xcodebuild -project mac/Crew.xcodeproj -target Crew -configuration Release \
             SYMROOT="$PWD/mac/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
@@ -47,7 +47,7 @@ jobs:
           grep -E "\.swift:[0-9]+:[0-9]+: (error|warning):" build.log | sed "s#$GITHUB_WORKSPACE/##" | sort -u || true
           grep -E "BUILD (SUCCEEDED|FAILED)" build.log || tail -30 build.log
           grep -q "BUILD SUCCEEDED" build.log
-          test -x mac/build/Release/Crew.app/Contents/Resources/crew-engine
+          test -x mac/build/Release/NotiMessage.app/Contents/Resources/crew-engine
 
       - name: Report compile errors
         if: failure()
@@ -65,19 +65,19 @@ jobs:
 
       - name: Package
         run: |
-          codesign --verify --verbose mac/build/Release/Crew.app || true
-          ditto -c -k --keepParent mac/build/Release/Crew.app Crew-mac.zip
-          ls -la Crew-mac.zip
+          codesign --verify --verbose mac/build/Release/NotiMessage.app || true
+          ditto -c -k --keepParent mac/build/Release/NotiMessage.app NotiMessage-mac.zip
+          ls -la NotiMessage-mac.zip
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Crew-mac
-          path: Crew-mac.zip
+          name: NotiMessage-mac
+          path: NotiMessage-mac.zip
 
       - name: Screenshots (demo mode, light and dark)
         continue-on-error: true
         timeout-minutes: 6
-        run: bash scripts/ci-screenshots.sh "$PWD/mac/build/Release/Crew.app" screenshots
+        run: bash scripts/ci-screenshots.sh "$PWD/mac/build/Release/NotiMessage.app" screenshots
 
       - uses: actions/upload-artifact@v4
         continue-on-error: true
@@ -92,9 +92,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Crew-mac.zip \
+          gh release create latest NotiMessage-mac.zip \
             --target "${{ github.sha }}" \
-            --title "Crew for Mac, version $VERSION" \
+            --title "NotiMessage for Mac, version $VERSION" \
             --notes "Install or update: paste this into Terminal:
 
           bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/AIFriend/HEAD/scripts/install-mac.sh)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# CI only: open the freshly built Crew.app on the macOS runner, play a short demo conversation through
+# CI only: open the freshly built app (NotiMessage.app) on the macOS runner, play a short demo conversation through
 # the engine's API (demo mode: no Claude account, fake replies), and capture screenshots and a short
 # screen recording of a message being sent. Nothing here ships in the app.
 set -uo pipefail
@@ -10,8 +10,8 @@ mkdir -p "$OUT"
 HOME_DIR="$HOME/Library/Application Support/Crew"
 BASE="http://127.0.0.1:4747"
 
-launch() {
-  open -n "$APP"
+launch() { # launch [ARGS...]: extra arguments go to the app
+  open -n "$APP" ${1:+--args "$@"}
   for _ in $(seq 1 60); do
     curl -sf "$BASE/health" >/dev/null && break
     sleep 1
@@ -29,8 +29,8 @@ say() { # say CHAT_ID TEXT
 }
 
 quit_app() {
-  pkill -x Crew || true
-  for _ in $(seq 1 20); do pgrep -x Crew >/dev/null || break; sleep 0.5; done
+  pkill -x NotiMessage || true
+  for _ in $(seq 1 20); do pgrep -x NotiMessage >/dev/null || break; sleep 0.5; done
   # The bundled engine notices its app is gone within a few seconds and stops; wait for the port.
   for _ in $(seq 1 30); do curl -sf "$BASE/health" >/dev/null || break; sleep 0.5; done
 }
@@ -63,7 +63,8 @@ say "$DM" "hey Comet" >/dev/null; sleep 3
 say "$DM" "Here's the plan for tomorrow https://www.apple.com/macos/" >/dev/null; sleep 3
 quit_app
 defaults write -g AppleInterfaceStyle Dark
-launch
+# Also force it for the app alone: AppKit reads AppleInterfaceStyle from the arguments domain first.
+launch -AppleInterfaceStyle Dark
 sleep 4
 screencapture -x "$OUT/crew-dark.png" && echo "captured dark"
 quit_app

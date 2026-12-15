@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXFileReference section */
-		C0DE00000000000000000001 /* Crew.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Crew.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C0DE00000000000000000001 /* NotiMessage.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NotiMessage.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		C0DE00000000000000000012 /* Crew-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Crew-Info.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -42,7 +42,7 @@
 		C0DE00000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				C0DE00000000000000000001 /* Crew.app */,
+				C0DE00000000000000000001 /* NotiMessage.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -69,7 +69,7 @@
 			packageProductDependencies = (
 			);
 			productName = Crew;
-			productReference = C0DE00000000000000000001 /* Crew.app */;
+			productReference = C0DE00000000000000000001 /* NotiMessage.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -189,7 +189,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Crew-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Crew;
+				INFOPLIST_KEY_CFBundleDisplayName = NotiMessage;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -198,7 +198,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.crew.app;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = NotiMessage;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -219,7 +219,7 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "Crew-Info.plist";
-				INFOPLIST_KEY_CFBundleDisplayName = Crew;
+				INFOPLIST_KEY_CFBundleDisplayName = NotiMessage;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -228,7 +228,7 @@
 				);
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = local.crew.app;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_NAME = NotiMessage;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;

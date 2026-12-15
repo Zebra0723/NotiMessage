@@ -2,7 +2,7 @@
 
 A native macOS group chat with your own crew of Claude agents, and the small engine that runs them.
 
-- **`mac/`**: the Crew app (SwiftUI, macOS 26+, Apple silicon), made to look like Messages on macOS 26: iMessage bubbles with tails, a Liquid Glass header and composer, bubbles that rise out of the compose field when you send, link previews, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
+- **`mac/`**: the Mac app, called **NotiMessage** in Applications and the Dock (SwiftUI, macOS 26+, Apple silicon), made to look like Messages on macOS 26: a chat with each agent plus group chats, iMessage bubbles with tails, a Liquid Glass header and composer, bubbles that rise out of the compose field when you send, link previews, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
 - **`engine/`**: TypeScript on Bun. WebSocket and REST, SQLite, one `claude -p` per request.
 - **`agents/`**: one Markdown file per agent. Add a file to add an agent.
 - **`memory/`**: `me.md` (about you, read by every agent) and `notes/<agent>.md` (each agent's own notes).
@@ -19,15 +19,15 @@ The crew you start with:
 
 ## Install or update on your Mac
 
-Paste this into Terminal. It quits Crew if it's open, downloads the newest build, puts it in Applications and opens it. Your chats, agents and settings are kept.
+Paste this into Terminal. It quits the app if it's open, downloads the newest build, puts **NotiMessage** in Applications and opens it. Your chats, agents and settings are kept. If you had it as Crew.app (its old name), the installer replaces it; drag NotiMessage into the Dock if the old icon was there.
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/AIFriend/HEAD/scripts/install-mac.sh)
 ```
 
-That's it: no Xcode, no Terminal windows to keep open. The engine is built into the app and runs while Crew is open. Everything it stores (agents, memory, chats, photos, tokens) lives in `~/Library/Application Support/Crew`.
+That's it: no Xcode, no Terminal windows to keep open. The engine is built into the app and runs while NotiMessage is open. Everything it stores (agents, memory, chats, photos, tokens) lives in `~/Library/Application Support/Crew`.
 
-To install by hand instead, download `Crew-mac.zip` from the [`latest` release](https://github.com/Zebra0723/AIFriend/releases/tag/latest), unzip it, drag **Crew** into Applications, then run `xattr -cr /Applications/Crew.app` once.
+To install by hand instead, download `NotiMessage-mac.zip` from the [`latest` release](https://github.com/Zebra0723/AIFriend/releases/tag/latest), unzip it, drag **NotiMessage** into Applications, then run `xattr -cr /Applications/NotiMessage.app` once.
 
 Every push builds a new version with GitHub Actions (`.github/workflows/build-mac.yml`). Settings › General shows which version you have. Crew needs an Apple silicon Mac (M1 or later) on macOS 26 (Tahoe) or newer.
 
@@ -187,13 +187,15 @@ cd ~/AIFriend/engine && bun install && bun run dev
 ~/AIFriend/engine/bin/crew token
 ```
 
-To use it from the app, choose **On my server** in Settings › General with `http://127.0.0.1:4747` and that token. Choosing that stops Crew's built-in engine, which uses the same port. Start the repo engine after switching.
+To use it from the app, choose **On my server** in Settings › General with `http://127.0.0.1:4747` and that token. Choosing that stops the app's built-in engine, which uses the same port. Start the repo engine after switching.
 
 To build the app yourself, open `mac/Crew.xcodeproj` in Xcode and press ⌘R (signing is "Sign to Run Locally"). A local build has no built-in engine unless you first run:
 
 ```bash
 cd ~/AIFriend/engine && bun build --compile --target=bun-darwin-arm64 ./src/cli.ts --outfile ../mac/Crew/Engine/crew-engine
 ```
+
+The app icon is drawn by `scripts/make-icon.py` (needs Pillow and numpy); run it to regenerate every size.
 
 Tests:
 

@@ -56,6 +56,8 @@ struct ChatView: View {
     @State private var dropTargeted = false
     @State private var flashId: String?
     @State private var loadingOlder = false
+    /// True while you're at (or near) the newest message, so new ones keep the transcript pinned there.
+    @State private var nearBottom = true
 
     private var messages: [Message] { store.messages[chat.id] ?? [] }
     private var typingAgents: [Agent] {
@@ -124,12 +126,19 @@ struct ChatView: View {
             .safeAreaBar(edge: .bottom, spacing: 0) {
                 ComposerView(chat: chat, attachments: $attachments)
             }
+            .onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentSize.height - geo.visibleRect.maxY < 120
+            } action: { _, near in
+                nearBottom = near
+            }
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: messages.last?.id) { _, _ in
                 // Sending always brings you to the bottom, even if you'd scrolled up.
-                if messages.last?.isMine == true {
-                    withAnimation(.bubbleSend) { proxy.scrollTo("bottom", anchor: .bottom) }
-                }
+                // Replies follow too, unless you've scrolled up to read something older.
+                if messages.last?.isMine == true || nearBottom { stickToBottom(proxy) }
+            }
+            .onChange(of: typingAgents.count) { _, _ in
+                if nearBottom { stickToBottom(proxy) }
             }
             .onChange(of: store.scrollTarget) { _, target in
                 guard let target, messages.contains(where: { $0.id == target }) else { return }
@@ -164,7 +173,8 @@ struct ChatView: View {
         .toolbar(removing: .title)
         .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarSpacer(.flexible)
+            ToolbarItem(placement: .automatic) {
                 Button { store.showInspector.toggle() } label: {
                     Label("Details", systemImage: "info")
                 }
@@ -172,6 +182,15 @@ struct ChatView: View {
             }
         }
         .onDisappear { store.highlightTerm = nil }
+    }
+
+    /// Scroll to the newest message, then once more after the bubble has animated in and the lazy stack
+    /// has measured it (a tall row, like a jumbo emoji or a photo, would otherwise stop short).
+    private func stickToBottom(_ proxy: ScrollViewProxy) {
+        withAnimation(.bubbleSend) { proxy.scrollTo("bottom", anchor: .bottom) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+        }
     }
 
     // MARK: pieces

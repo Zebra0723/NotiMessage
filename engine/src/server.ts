@@ -118,6 +118,7 @@ export function createApp(crew: Crew, cfg: Config) {
     if (typeof b.name !== "string" || !b.name.trim()) throw new HttpError(400, "name is required");
     const s = agents.create(b as Parameters<typeof agents.create>[0]);
     crew.emitAgents();
+    crew.ensureDms();
     return json(agents.dto(s), 201);
   });
   on("GET", "/agents/:id", (_r, p) => json(agents.dto(agentOr404(p.id!))));

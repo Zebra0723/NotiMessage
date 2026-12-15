@@ -55,11 +55,12 @@ export class Crew {
     return this.store.messageDTO(m);
   }
 
-  /** First run of a fresh install: one group chat with everyone and a how-to note. Agents stay quiet. */
+  /** First run of a fresh install: a chat with each agent, then one group chat with everyone and a how-to note (it sorts first). Agents stay quiet. */
   welcomeIfNew(): void {
-    if (this.store.listChats(true).length) return;
+    if (this.store.listChats(true).some((c) => c.kind === "group")) return;
     const members = this.agents.list().filter((s) => !s.loadError).map((s) => s.config.id);
     if (!members.length) return;
+    this.ensureDms(Date.now() - 1000);
     const chat = this.createChat({ kind: "group", title: "The Crew", members });
     const m = this.store.addMessage({
       chatId: chat.id,
@@ -104,7 +105,20 @@ export class Crew {
     return this.store.listChats().map((c) => this.store.chatDTO(c));
   }
 
-  createChat(input: { kind?: string; title?: string; members?: unknown }): ChatDTO {
+  /**
+   * Every agent gets its own chat, like a contact in Messages. Runs at startup and when an agent is added.
+   * A DM you deleted stays deleted: only agents that never had one get a new one. Agents stay quiet.
+   */
+  ensureDms(at?: number): ChatDTO[] {
+    const made: ChatDTO[] = [];
+    for (const s of this.agents.list()) {
+      if (s.loadError || this.store.findDm(s.config.id, true)) continue;
+      made.push(this.createChat({ kind: "dm", members: [s.config.id] }, at));
+    }
+    return made;
+  }
+
+  createChat(input: { kind?: string; title?: string; members?: unknown }, at?: number): ChatDTO {
     const kind = input.kind === "dm" ? "dm" : "group";
     const members = Array.isArray(input.members) ? [...new Set(input.members.map(String))] : [];
     for (const id of members) if (!this.agents.get(id)) throw new HttpError(400, `no agent called ${id}`);
@@ -115,7 +129,7 @@ export class Crew {
     }
     if (kind === "group" && !members.length) throw new HttpError(400, "pick at least one agent");
     const title = String(input.title ?? "").trim().slice(0, 80) || (kind === "dm" ? this.name(members[0]!) : members.map((m) => this.name(m)).join(", "));
-    const chat = this.store.createChat({ kind, title, members });
+    const chat = this.store.createChat({ kind, title, members, at });
     const dto = this.store.chatDTO(chat);
     this.emit({ type: "chat", chat: dto });
     return dto;

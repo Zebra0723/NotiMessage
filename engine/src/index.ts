@@ -56,7 +56,10 @@ export function startEngine(
   const host = opts.host ?? resolveBindHost(cfg);
   const http = startServer(crew, cfg, host, opts.port ?? cfg.port);
   broadcast = http.broadcast;
-  registry.watch(() => crew.emitAgents());
+  registry.watch(() => {
+    crew.emitAgents();
+    crew.ensureDms();
+  });
   if (!opts.quiet) {
     for (const s of registry.list()) {
       const d = registry.dto(s);
@@ -97,6 +100,7 @@ export function main(): void {
     process.exit(1);
   }
   if (CREW_HOME) engine.crew.welcomeIfNew();
+  engine.crew.ensureDms();
   const pidFile = join(cfg.dataDir, "engine.pid");
   writeFileSync(pidFile, String(process.pid));
   console.log(`Crew engine ${cfg.demo ? "(DEMO mode: fake Claude, fake tmux) " : ""}listening on ${engine.http.url}`);
