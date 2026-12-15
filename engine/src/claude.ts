@@ -39,8 +39,32 @@ export type ClaudeRunner = (req: ClaudeRequest) => Promise<ClaudeResult>;
 
 const EMPTY_USAGE: ClaudeUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
 
+/**
+ * What the installed `claude` understands. Older Claude Code versions lack some newer flags, and
+ * reject the whole call over one unknown option, so the flags come from its own `--help`.
+ */
+export interface ClaudeCaps {
+  /** Long options its --help lists; null when that couldn't be read (then: assume a current CLI). */
+  flags: Set<string> | null;
+  /** The --permission-mode choices it lists. */
+  permissionModes: Set<string>;
+}
+
+export const CURRENT_CLI: ClaudeCaps = { flags: null, permissionModes: new Set() };
+
+export function parseHelp(help: string): ClaudeCaps {
+  const flags = new Set<string>();
+  for (const m of help.matchAll(/(?:^|[\s,(])--([a-z][a-z0-9-]+)/gm)) flags.add(m[1]!);
+  const permissionModes = new Set<string>();
+  const modes = help.match(/^\s*--permission-mode <[^>]+>[\s\S]*?\)/m)?.[0] ?? "";
+  for (const m of modes.matchAll(/"([A-Za-z]+)"/g)) permissionModes.add(m[1]!);
+  // Not a real help page (a wrapper, a stub): don't drop anything.
+  return { flags: flags.size >= 8 ? flags : null, permissionModes };
+}
+
 /** The exact argv for a request (exported for tests). */
-export function buildArgs(req: ClaudeRequest, cfg: Pick<Config, "maxBudgetUsd">): string[] {
+export function buildArgs(req: ClaudeRequest, cfg: Pick<Config, "maxBudgetUsd">, caps: ClaudeCaps = CURRENT_CLI): string[] {
+  const has = (flag: string) => caps.flags === null || caps.flags.has(flag);
   const args = [
     "-p",
     "--input-format",
@@ -50,24 +74,37 @@ export function buildArgs(req: ClaudeRequest, cfg: Pick<Config, "maxBudgetUsd">)
     "--verbose",
     "--model",
     req.tier,
-    "--effort",
-    req.effort,
     "--max-turns",
     String(req.maxTurns),
     "--system-prompt",
     req.systemPrompt,
-    "--tools",
-    req.tools.join(","),
-    "--strict-mcp-config",
-    "--no-session-persistence",
-    "--disable-slash-commands",
-    "--permission-prompts",
-    "none",
-    "--max-budget-usd",
-    String(cfg.maxBudgetUsd),
   ];
+  if (has("effort")) args.push("--effort", req.effort);
+  if (has("tools")) args.push("--tools", req.tools.join(","));
+  if (has("strict-mcp-config")) args.push("--strict-mcp-config");
+  if (has("no-session-persistence")) args.push("--no-session-persistence");
+  if (has("disable-slash-commands")) args.push("--disable-slash-commands");
+  // Nobody answers permission prompts: anything an agent's allowlist doesn't cover is denied.
+  if (has("permission-prompts")) args.push("--permission-prompts", "none");
+  else if (caps.permissionModes.has("dontAsk")) args.push("--permission-mode", "dontAsk");
+  else if (caps.permissionModes.has("default")) args.push("--permission-mode", "default");
+  if (has("max-budget-usd")) args.push("--max-budget-usd", String(cfg.maxBudgetUsd));
   if (req.tools.length) args.push("--allowedTools", req.tools.join(","));
   return args;
+}
+
+/** Reads `claude --help` once. Any trouble: assume a current CLI. */
+async function readCaps(cmd: string[], env: Record<string, string>): Promise<ClaudeCaps> {
+  try {
+    const proc = Bun.spawn([...cmd, "--help"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const timer = setTimeout(() => proc.kill(), 10_000);
+    const help = await new Response(proc.stdout as ReadableStream).text();
+    await proc.exited;
+    clearTimeout(timer);
+    return parseHelp(help);
+  } catch {
+    return CURRENT_CLI;
+  }
 }
 
 /** Environment for the child: subscription token only, never an API key (unless explicitly allowed). */
@@ -148,50 +185,62 @@ class Semaphore {
 
 export function makeClaudeRunner(cfg: Config): ClaudeRunner {
   const sem = new Semaphore(cfg.maxConcurrentCalls);
+  let caps: Promise<ClaudeCaps> | null = null;
+  const capsNow = () => (caps ??= readCaps(cfg.claudeBin, childEnv(cfg)));
   return async (req) => {
     const release = await sem.acquire();
-    const started = Date.now();
     try {
-      // Empty per-agent working dir: no project CLAUDE.md gets pulled into the context.
-      const cwd = join(cfg.dataDir, "sandbox", req.agentId);
-      mkdirSync(cwd, { recursive: true });
-      const [bin, ...pre] = cfg.claudeBin;
-      let proc: ReturnType<typeof Bun.spawn>;
-      try {
-        proc = Bun.spawn([bin!, ...pre, ...buildArgs(req, cfg)], {
-          cwd,
-          env: childEnv(cfg),
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-      } catch (e) {
-        return { ok: false, text: "", error: `can't start ${bin}: ${(e as Error).message}`, model: "", usage: EMPTY_USAGE, costUsd: 0, durationMs: 0 };
+      let res = await runOnce(cfg, req, await capsNow());
+      if (!res.ok && /unknown option/i.test(res.error ?? "")) {
+        // Claude Code was updated or downgraded under us: read its flags again and retry once.
+        caps = null;
+        res = await runOnce(cfg, req, await capsNow());
       }
-      const line = JSON.stringify({ type: "user", message: { role: "user", content: req.content } });
-      const stdin = proc.stdin as import("bun").FileSink;
-      stdin.write(line + "\n");
-      stdin.end();
-      let timedOut = false;
-      const timer = setTimeout(() => {
-        timedOut = true;
-        proc.kill();
-      }, cfg.claudeTimeoutMs);
-      const [stdout, stderr] = await Promise.all([
-        new Response(proc.stdout as ReadableStream).text(),
-        new Response(proc.stderr as ReadableStream).text(),
-      ]);
-      await proc.exited;
-      clearTimeout(timer);
-      const durationMs = Date.now() - started;
-      if (timedOut) return { ok: false, text: "", error: `timed out after ${Math.round(cfg.claudeTimeoutMs / 1000)}s`, model: "", usage: EMPTY_USAGE, costUsd: 0, durationMs };
-      const parsed = parseStreamOutput(stdout);
-      if (!parsed.ok && parsed.error === "claude printed no result") {
-        parsed.error = (stderr.trim().split("\n").pop() || `claude exited with ${proc.exitCode}`).slice(0, 300);
-      }
-      return { ...parsed, durationMs: parsed.durationMs ?? durationMs };
+      return res;
     } finally {
       release();
     }
   };
+}
+
+async function runOnce(cfg: Config, req: ClaudeRequest, caps: ClaudeCaps): Promise<ClaudeResult> {
+  const started = Date.now();
+  // Empty per-agent working dir: no project CLAUDE.md gets pulled into the context.
+  const cwd = join(cfg.dataDir, "sandbox", req.agentId);
+  mkdirSync(cwd, { recursive: true });
+  const [bin, ...pre] = cfg.claudeBin;
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    proc = Bun.spawn([bin!, ...pre, ...buildArgs(req, cfg, caps)], {
+      cwd,
+      env: childEnv(cfg),
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  } catch (e) {
+    return { ok: false, text: "", error: `can't start ${bin}: ${(e as Error).message}`, model: "", usage: EMPTY_USAGE, costUsd: 0, durationMs: 0 };
+  }
+  const line = JSON.stringify({ type: "user", message: { role: "user", content: req.content } });
+  const stdin = proc.stdin as import("bun").FileSink;
+  stdin.write(line + "\n");
+  stdin.end();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, cfg.claudeTimeoutMs);
+  const [stdout, stderr] = await Promise.all([
+    new Response(proc.stdout as ReadableStream).text(),
+    new Response(proc.stderr as ReadableStream).text(),
+  ]);
+  await proc.exited;
+  clearTimeout(timer);
+  const durationMs = Date.now() - started;
+  if (timedOut) return { ok: false, text: "", error: `timed out after ${Math.round(cfg.claudeTimeoutMs / 1000)}s`, model: "", usage: EMPTY_USAGE, costUsd: 0, durationMs };
+  const parsed = parseStreamOutput(stdout);
+  if (!parsed.ok && parsed.error === "claude printed no result") {
+    parsed.error = (stderr.trim().split("\n").pop() || `claude exited with ${proc.exitCode}`).slice(0, 300);
+  }
+  return { ...parsed, durationMs: parsed.durationMs ?? durationMs };
 }

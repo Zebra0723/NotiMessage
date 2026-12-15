@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildArgs, childEnv, parseStreamOutput } from "../src/claude";
+import { buildArgs, childEnv, parseHelp, parseStreamOutput } from "../src/claude";
 import { ENGINE_DIR, isTailscaleIp, parseEnv, resolveBindHost } from "../src/config";
 import { nextTier, pickRoute } from "../src/router";
 import { extractMentions, guardImpersonation, parseAgentOutput, redactSecrets } from "../src/rules";
@@ -102,6 +102,58 @@ describe("claude -p invocation", () => {
     expect(args).not.toContain("--allowedTools");
     const withTools = buildArgs({ agentId: "a", tier: "sonnet", effort: "low", systemPrompt: "S", content: [], tools: ["WebSearch"], maxTurns: 3 }, { maxBudgetUsd: 1 });
     expect(withTools[withTools.indexOf("--allowedTools") + 1]).toBe("WebSearch");
+  });
+  test("works with older Claude Code versions that lack the newest flags", () => {
+    const req = { agentId: "g", tier: "haiku" as const, effort: "low" as const, systemPrompt: "S", content: [], tools: ["Read"], maxTurns: 2 };
+    // A recent CLI without --permission-prompts: nobody-answers becomes the dontAsk mode.
+    const recent = parseHelp(`Usage: claude [options] [command] [prompt]
+Options:
+  -p, --print                           Print response and exit
+  --output-format <format>              Output format (only works with --print)
+  --input-format <format>               Input format (only works with --print)
+  --verbose                             Override verbose mode setting from config
+  --model <model>                       Model for the current session
+  --effort <level>                      Effort level for the current session
+  --system-prompt <prompt>              System prompt to use for the session
+  --tools <tools...>                    Built-in tools to make available
+  --allowedTools, --allowed-tools <tools...>  Comma or space-separated list of tool names to allow
+  --strict-mcp-config                   Only use MCP servers from --mcp-config
+  --no-session-persistence              Don't save sessions to disk
+  --disable-slash-commands              Disable all skills and commands
+  --max-budget-usd <amount>             Maximum dollar amount to spend on API calls
+  --permission-mode <mode>              Permission mode to use for the session
+                                        (choices: "acceptEdits", "bypassPermissions",
+                                        "default", "dontAsk", "plan")
+  --dangerously-skip-permissions        Bypass all permission checks`);
+    const a = buildArgs(req, { maxBudgetUsd: 0.5 }, recent);
+    expect(a).not.toContain("--permission-prompts");
+    expect(a[a.indexOf("--permission-mode") + 1]).toBe("dontAsk");
+    expect(a[a.indexOf("--tools") + 1]).toBe("Read");
+    // An old one: no --effort, --tools, budget or slash-command switches, and no dontAsk.
+    const old = parseHelp(`Usage: claude [options] [command] [prompt]
+Options:
+  -d, --debug                     Enable debug mode
+  --verbose                       Override verbose mode setting from config
+  -p, --print                     Print response and exit (useful for pipes)
+  --output-format <format>        Output format (only works with --print)
+  --input-format <format>         Input format (only works with --print)
+  --mcp-debug                     [DEPRECATED] Enable MCP debug mode
+  --allowedTools <tools...>       Comma or space-separated list of tool names to allow
+  --disallowedTools <tools...>    Comma or space-separated list of tool names to deny
+  --mcp-config <file or string>   Load MCP servers from a JSON file or string
+  --strict-mcp-config             Only use MCP servers from --mcp-config
+  --permission-mode <mode>        Permission mode to use for the session (choices: "acceptEdits", "bypassPermissions", "default", "plan")
+  --model <model>                 Model for the current session
+  --system-prompt <prompt>        System prompt to use for the session`);
+    const b = buildArgs(req, { maxBudgetUsd: 0.5 }, old);
+    for (const f of ["--effort", "--tools", "--max-budget-usd", "--disable-slash-commands", "--no-session-persistence", "--permission-prompts"]) {
+      expect(b).not.toContain(f);
+    }
+    expect(b[b.indexOf("--permission-mode") + 1]).toBe("default");
+    expect(b[b.indexOf("--allowedTools") + 1]).toBe("Read");
+    expect(b[b.indexOf("--max-turns") + 1]).toBe("2");
+    // Not a help page at all: assume a current CLI rather than drop the safety flags.
+    expect(buildArgs(req, { maxBudgetUsd: 0.5 }, parseHelp("command not found"))).toContain("--permission-prompts");
   });
   test("uses the subscription token, never an API key", () => {
     process.env.ANTHROPIC_API_KEY = "sk-should-not-leak";
