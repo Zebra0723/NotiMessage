@@ -59,6 +59,8 @@ export interface AgentDTO {
   enabled: boolean;
   settings: Record<string, string | number | boolean>;
   persona: string;
+  /** Who answers for this agent: Claude here, or the user's own CometAI server (the host only). */
+  brain: "claude" | "cometai";
   status: "up" | "down";
   statusReason: string | null;
   warnings: string[];
@@ -161,7 +163,7 @@ export interface UsageRecord {
   chatId: string | null;
   messageId: string | null;
   model: string;
-  tier: Tier;
+  tier: Tier | "cometai"; // "cometai": answered by the user's CometAI server (its tokens aren't visible here)
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;

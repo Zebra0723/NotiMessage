@@ -49,7 +49,6 @@ struct ComposerView: View {
     @Binding var attachments: [PendingAttachment]
 
     @State private var text = ""
-    @State private var sending = false
     @State private var suggestionIndex = 0
     @State private var showImporter = false
     @FocusState private var focused: Bool
@@ -73,11 +72,7 @@ struct ComposerView: View {
     }
 
     private var canSend: Bool {
-        !sending && (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty)
-    }
-
-    private var placeholder: String {
-        chat.isDM ? "Message \(store.agent(chat.members.first ?? "").name)" : "Message \(chat.title)"
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
     private var looksSecret: Bool {
@@ -88,77 +83,44 @@ struct ComposerView: View {
         !chat.isDM && !text.trimmingCharacters(in: .whitespaces).isEmpty && !text.contains("@")
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if !suggestions.isEmpty { suggestionList }
-            if let reply = store.replyingTo[chat.id] { replyBar(reply) }
-            if !attachments.isEmpty { attachmentStrip }
-            if looksSecret {
-                Label("This looks like a secret. Crew will redact it, but it's safer not to paste secrets into chats.", systemImage: "lock.trianglebadge.exclamationmark")
-                    .font(.caption)
-                    .foregroundStyle(Color(nsColor: .systemOrange))
-            } else if nobodyMentioned {
-                Text("Nobody is @mentioned, so nobody will reply. Type @ to pick someone.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button { showImporter = true } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .frame(width: 28, height: 28)
-                        .background(Color.primary.opacity(0.08), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .help("Add photos (or drag them into the chat)")
+    private var hasAccessory: Bool {
+        !suggestions.isEmpty || store.replyingTo[chat.id] != nil || !attachments.isEmpty || looksSecret || nobodyMentioned
+    }
 
-                HStack(alignment: .bottom, spacing: 6) {
-                    TextField(placeholder, text: $text, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...10)
-                        .focused($focused)
-                        .padding(.vertical, 5)
-                        .onSubmit(submit)
-                        .onKeyPress(.upArrow) { move(-1) }
-                        .onKeyPress(.downArrow) { move(1) }
-                        .onKeyPress(.tab) {
-                            guard let first = suggestions[safe: suggestionIndex] else { return .ignored }
-                            accept(first)
-                            return .handled
-                        }
-                        .onKeyPress(.escape) {
-                            if mentionQuery != nil { text += " "; return .handled }
-                            if store.replyingTo[chat.id] != nil { store.replyingTo[chat.id] = nil; return .handled }
-                            return .ignored
-                        }
-                    Button { NSApp.orderFrontCharacterPalette(nil) } label: {
-                        Image(systemName: "face.smiling").font(.system(size: 15))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 6)
-                    .help("Emoji & Symbols")
-                    if canSend {
-                        Button(action: submit) {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.system(size: 22))
-                                .foregroundStyle(Color.myBubble)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.bottom, 2)
-                        .help("Send (Return)")
-                        .transition(.scale.combined(with: .opacity))
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if hasAccessory {
+                VStack(alignment: .leading, spacing: 8) {
+                    if !suggestions.isEmpty { suggestionList }
+                    if let reply = store.replyingTo[chat.id] { replyBar(reply) }
+                    if !attachments.isEmpty { attachmentStrip }
+                    if looksSecret {
+                        Label("This looks like a secret. Crew will redact it, but it's safer not to paste secrets into chats.", systemImage: "lock.trianglebadge.exclamationmark")
+                            .font(.caption)
+                            .foregroundStyle(Color(nsColor: .systemOrange))
+                    } else if nobodyMentioned {
+                        Text("Nobody is @mentioned, so nobody will reply. Type @ to pick someone.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                .padding(.leading, 12)
-                .padding(.trailing, 4)
-                .background(Color(nsColor: .textBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(Color.primary.opacity(0.14)))
-                .animation(.snappy(duration: 0.15), value: canSend)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.leading, 44)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            GlassEffectContainer(spacing: 10) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    plusButton
+                    field
+                }
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.top, 6)
+        .padding(.bottom, 12)
+        .animation(.snappy(duration: 0.2), value: hasAccessory)
         .onAppear {
             text = store.drafts[chat.id] ?? ""
             focused = true
@@ -171,6 +133,86 @@ struct ComposerView: View {
             if case .success(let urls) = result {
                 for url in urls { if let a = PendingAttachment.fromFile(url) { attachments.append(a) } }
             }
+        }
+    }
+
+    private var plusButton: some View {
+        Button { showImporter = true } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .help("Add photos (or drag them into the chat)")
+    }
+
+    private var field: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField("Message", text: $text, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13.5))
+                .lineLimit(1...10)
+                .focused($focused)
+                .padding(.vertical, 8)
+                .onSubmit(submit)
+                .onKeyPress(.upArrow) { move(-1) }
+                .onKeyPress(.downArrow) { move(1) }
+                .onKeyPress(.tab) {
+                    guard let first = suggestions[safe: suggestionIndex] else { return .ignored }
+                    accept(first)
+                    return .handled
+                }
+                .onKeyPress(.escape) {
+                    if mentionQuery != nil { text += " "; return .handled }
+                    if store.replyingTo[chat.id] != nil { store.replyingTo[chat.id] = nil; return .handled }
+                    return .ignored
+                }
+            if canSend {
+                Button(action: submit) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 24))
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.myBubble)
+                        .frame(height: 34)
+                }
+                .buttonStyle(.plain)
+                .help("Send (Return)")
+                .transition(.scale(scale: 0.5).combined(with: .opacity))
+            } else {
+                Button(action: dictate) {
+                    Image(systemName: "mic")
+                        .font(.system(size: 14))
+                        .frame(width: 22, height: 34)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Dictate")
+                .transition(.opacity)
+                Button { NSApp.orderFrontCharacterPalette(nil) } label: {
+                    Image(systemName: "face.smiling")
+                        .font(.system(size: 15))
+                        .frame(width: 22, height: 34)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Emoji & Symbols")
+                .transition(.opacity)
+            }
+        }
+        .padding(.leading, 14)
+        .padding(.trailing, 6)
+        .frame(minHeight: 34)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .animation(.snappy(duration: 0.18), value: canSend)
+    }
+
+    private func dictate() {
+        focused = true
+        DispatchQueue.main.async {
+            NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
         }
     }
 
@@ -187,6 +229,8 @@ struct ComposerView: View {
         suggestionIndex = 0
     }
 
+    /// The bubble appears at once and rises out of this field; the engine catches up behind it.
+    /// If the send fails the bubble stays, marked Not Delivered, with Try Again.
     private func submit() {
         if let pick = suggestions[safe: suggestionIndex] {
             accept(pick)
@@ -194,20 +238,11 @@ struct ComposerView: View {
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
-        sending = true
-        let draft = text
         let atts = attachments
         text = ""
         attachments = []
-        Task {
-            let ok = await store.send(chatId: chat.id, text: trimmed, attachments: atts)
-            if !ok {
-                text = draft
-                attachments = atts
-            }
-            sending = false
-            focused = true
-        }
+        focused = true
+        Task { _ = await store.send(chatId: chat.id, text: trimmed, attachments: atts) }
     }
 
     private var suggestionList: some View {
@@ -227,21 +262,17 @@ struct ComposerView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(i == suggestionIndex ? Color.accentColor.opacity(0.18) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    .background(i == suggestionIndex ? Color.myBubble.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(4)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-        .frame(maxWidth: 480)
     }
 
     private func replyBar(_ m: Message) -> some View {
         HStack(spacing: 8) {
-            Rectangle().fill(Color.accentColor).frame(width: 3).clipShape(Capsule())
+            Rectangle().fill(Color.myBubble).frame(width: 3).clipShape(Capsule())
             VStack(alignment: .leading, spacing: 1) {
                 Text("Replying to \(m.isMine ? "yourself" : store.agent(m.sender).name)").font(.caption.weight(.semibold))
                 Text(m.preview).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -268,7 +299,7 @@ struct ComposerView: View {
                             }
                         }
                         .frame(width: 64, height: 64)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         Button { attachments.removeAll { $0.id == a.id } } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .symbolRenderingMode(.palette)

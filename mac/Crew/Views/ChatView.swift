@@ -26,22 +26,24 @@ enum Stamp {
         return date.formatted(date: .numeric, time: .omitted)
     }
 
-    /// Transcript separator: "Today 9:41", "Yesterday 18:02", "Monday 08:15", "12 Dec 2026 at 09:00"
+    /// Transcript separator, as in Messages: "**Today** 9:41", "**Sunday** 16:38", "**12 Dec 2026** at 09:00"
     static func separator(_ date: Date) -> AttributedString {
         let cal = Calendar.current
         let time = date.formatted(date: .omitted, time: .shortened)
         let day: String
+        var joiner = " "
         if cal.isDateInToday(date) { day = "Today" }
         else if cal.isDateInYesterday(date) { day = "Yesterday" }
         else if let d = cal.dateComponents([.day], from: cal.startOfDay(for: date), to: cal.startOfDay(for: .now)).day, d < 7 {
             day = date.formatted(.dateTime.weekday(.wide))
         } else {
             day = date.formatted(date: .abbreviated, time: .omitted)
+            joiner = " at "
         }
         var a = AttributedString(day)
-        a.font = .caption.weight(.semibold)
-        var b = AttributedString(" " + time)
-        b.font = .caption
+        a.font = .system(size: 11, weight: .semibold)
+        var b = AttributedString(joiner + time)
+        b.font = .system(size: 11)
         return a + b
     }
 }
@@ -64,15 +66,6 @@ struct ChatView: View {
         chat.isDM ? store.agent(chat.members.first ?? "").name : chat.title
     }
 
-    private var subtitle: String {
-        if chat.isDM, let a = chat.members.first.map({ store.agent($0) }) {
-            if !a.isUp { return "Down · \(a.statusReason ?? "unavailable")" }
-            return a.job
-        }
-        let names = chat.members.map { store.agent($0).name }
-        return names.isEmpty ? "No one yet" : names.joined(separator: ", ")
-    }
-
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -82,9 +75,7 @@ struct ChatView: View {
                             .controlSize(.small)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 8)
-                            .onAppear { loadOlder(proxy) }
-                    } else if !messages.isEmpty {
-                        header.padding(.bottom, 12)
+                            .onAppear { loadOlder() }
                     }
                     ForEach(items) { item in
                         switch item {
@@ -92,46 +83,53 @@ struct ChatView: View {
                             Text(Stamp.separator(date))
                                 .foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity)
-                                .padding(.top, 14)
-                                .padding(.bottom, 4)
+                                .padding(.top, 16)
+                                .padding(.bottom, 2)
                                 .id(item.id)
+                                .transition(.opacity)
                         case .message(let m, let first, let last, let receipt):
                             MessageRow(message: m, chat: chat, firstInRun: first, lastInRun: last,
                                        receipt: receipt, highlight: store.highlightTerm)
                                 .background(
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color.accentColor.opacity(flashId == m.id ? 0.16 : 0))
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .fill(Color.myBubble.opacity(flashId == m.id ? 0.14 : 0))
                                         .padding(.horizontal, -6)
                                 )
                                 .id(m.id)
+                                .transition(.bubble(mine: m.isMine))
                         }
                     }
                     ForEach(typingAgents) { a in
-                        TypingIndicator(agent: a)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.top, 6)
-                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        TypingIndicator(agent: a, showAvatar: !chat.isDM)
+                            .padding(.top, 8)
+                            .transition(.bubble(mine: false))
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .animation(.snappy(duration: 0.2), value: typingAgents.map(\.id))
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+                .animation(.bubbleReceive, value: typingAgents.map(\.id))
             }
             .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .background(Color.transcript)
             .overlay {
                 if messages.isEmpty && store.messages[chat.id] != nil { emptyState }
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
+            .safeAreaBar(edge: .top, spacing: 0) {
+                ChatHeader(chat: chat)
+            }
+            .safeAreaBar(edge: .bottom, spacing: 0) {
                 ComposerView(chat: chat, attachments: $attachments)
-                    .background(.bar)
             }
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .onChange(of: messages.last?.id) { _, _ in
-                withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
-            .onChange(of: typingAgents.count) { _, n in
-                if n > 0 { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) } }
+                // Sending always brings you to the bottom, even if you'd scrolled up.
+                if messages.last?.isMine == true {
+                    withAnimation(.bubbleSend) { proxy.scrollTo("bottom", anchor: .bottom) }
+                }
             }
             .onChange(of: store.scrollTarget) { _, target in
                 guard let target, messages.contains(where: { $0.id == target }) else { return }
@@ -154,20 +152,21 @@ struct ChatView: View {
         }
         .overlay {
             if dropTargeted {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
-                    .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Color.myBubble, style: StrokeStyle(lineWidth: 3, dash: [8, 6]))
+                    .background(Color.myBubble.opacity(0.06), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(Label("Drop photos to add them", systemImage: "photo.on.rectangle.angled").font(.headline))
                     .padding(10)
                     .allowsHitTesting(false)
             }
         }
         .navigationTitle(title)
-        .navigationSubtitle(subtitle)
+        .toolbar(removing: .title)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button { store.showInspector.toggle() } label: {
-                    Label("Details", systemImage: "info.circle")
+                    Label("Details", systemImage: "info")
                 }
                 .help("Show conversation details (⌘I)")
             }
@@ -177,27 +176,13 @@ struct ChatView: View {
 
     // MARK: pieces
 
-    private var header: some View {
-        VStack(spacing: 6) {
-            ChatAvatar(chat: chat, size: 56)
-            Text(title).font(.headline)
-            Text(chat.isDM ? "Direct messages with \(title)" : "Group · \(chat.members.count) agents")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-    }
-
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label(title, systemImage: chat.isDM ? "bubble.left.and.bubble.right" : "person.3")
-        } description: {
-            if chat.isDM {
-                Text("Say hi. Everything you send here goes to \(title).")
-            } else {
-                Text("Agents only reply when you @mention them. Type @ to pick someone.")
-            }
+        VStack(spacing: 8) {
+            Text(chat.isDM ? "Say hi. Everything you send here goes to \(title)." : "Agents only reply when you @mention them. Type @ to pick someone.")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 320)
         }
         .allowsHitTesting(false)
     }
@@ -216,7 +201,8 @@ struct ChatView: View {
             let first = newBlock || !sameRun(prev, m)
             let nextNewBlock = next.map { $0.createdAt - m.createdAt > 30 * 60 * 1000 } ?? true
             let last = nextNewBlock || !sameRun(m, next)
-            out.append(.message(m, first: first, last: last, receipt: m.id == lastMine ? receipt(for: m) : nil))
+            let showReceipt = m.id == lastMine || m.localState == "failed"
+            out.append(.message(m, first: first, last: last, receipt: showReceipt ? receipt(for: m) : nil))
         }
         return out
     }
@@ -228,18 +214,24 @@ struct ChatView: View {
     }
 
     private func receipt(for m: Message) -> String {
+        switch m.localState {
+        case "sending": return "Sending…"
+        case "failed": return "Not Delivered"
+        default: break
+        }
         let readers = m.readBy.filter { $0 != "me" }
         guard !readers.isEmpty else { return "Delivered" }
         if chat.isDM { return "Read" }
         return "Read by " + readers.map { store.agent($0).name }.joined(separator: ", ")
     }
 
-    private func loadOlder(_ proxy: ScrollViewProxy) {
-        guard !loadingOlder, let anchor = messages.first?.id else { return }
+    private func loadOlder() {
+        guard !loadingOlder else { return }
         loadingOlder = true
         Task {
+            // The scroll view is anchored to the bottom for size changes, so older messages
+            // appear above without moving what you're looking at.
             await store.loadOlder(chat.id)
-            proxy.scrollTo(anchor, anchor: .top)
             loadingOlder = false
         }
     }
@@ -250,5 +242,66 @@ struct ChatView: View {
             try? await Task.sleep(for: .seconds(1.6))
             withAnimation(.easeOut(duration: 0.5)) { if flashId == id { flashId = nil } }
         }
+    }
+}
+
+/// The Messages header: the avatar floating above a Liquid Glass pill with the name, a chevron and a
+/// subtitle. Click it for the conversation's details.
+struct ChatHeader: View {
+    @Environment(CrewStore.self) private var store
+    let chat: Chat
+
+    private var title: String {
+        chat.isDM ? store.agent(chat.members.first ?? "").name : chat.title
+    }
+
+    private var subtitle: String? {
+        if let typing = store.typing[chat.id], let first = typing.sorted().first {
+            return "\(store.agent(first).name) is typing…"
+        }
+        if chat.isDM, let a = chat.members.first.map({ store.agent($0) }) {
+            if !a.isUp { return "Unavailable" }
+            if a.usesCometAI { return "via your CometAI" }
+            return nil
+        }
+        return "\(chat.members.count) \(chat.members.count == 1 ? "agent" : "agents")"
+    }
+
+    var body: some View {
+        Button { store.showInspector.toggle() } label: {
+            VStack(spacing: -5) {
+                ChatAvatar(chat: chat, size: 44)
+                    .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                    .zIndex(1)
+                HStack(spacing: 4) {
+                    VStack(spacing: 0) {
+                        Text(title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                        if let subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 10))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .contentTransition(.opacity)
+                        }
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 8, weight: .bold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 13)
+                .padding(.top, 8)
+                .padding(.bottom, 5)
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Details (⌘I)")
+        .animation(.snappy, value: subtitle)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 2)
+        .padding(.bottom, 8)
     }
 }

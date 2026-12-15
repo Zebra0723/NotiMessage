@@ -74,6 +74,18 @@ jobs:
           name: Crew-mac
           path: Crew-mac.zip
 
+      - name: Screenshots (demo mode, light and dark)
+        continue-on-error: true
+        timeout-minutes: 6
+        run: bash scripts/ci-screenshots.sh "$PWD/mac/build/Release/Crew.app" screenshots
+
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: ignore
+
       - name: Publish to the "latest" release
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:

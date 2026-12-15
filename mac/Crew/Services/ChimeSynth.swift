@@ -57,6 +57,14 @@ final class ChimeSynth {
             return Preset(notes: [Note(freq: 1600, start: 0, dur: 0.16, endFreq: 640)], attack: 0.002, decay: 18)
         case "chirp":
             return Preset(notes: [Note(freq: 2200, start: 0, dur: 0.07, endFreq: 3200), Note(freq: 2400, start: 0.1, dur: 0.08, endFreq: 3500)], attack: 0.002, decay: 20)
+        // Interface sounds (not agent chimes): a soft upward "fwip" when I send, a gentle two-note
+        // pop when a reply lands in the chat I'm looking at.
+        case "send":
+            return Preset(notes: [Note(freq: 360, start: 0, dur: 0.16, endFreq: 1180)],
+                          wave: .sine, attack: 0.012, decay: 11, partials: [(1, 1), (2, 0.12)])
+        case "receive":
+            return Preset(notes: [Note(freq: 987.8, start: 0, dur: 0.09, gain: 0.8), Note(freq: 1480, start: 0.07, dur: 0.16)],
+                          attack: 0.003, decay: 17, partials: [(1, 1), (2.0, 0.06)])
         default: // "ping"
             return Preset(notes: [Note(freq: 1046.5, start: 0, dur: 0.45)], decay: 10, partials: [(1, 1), (3, 0.08)])
         }
@@ -128,6 +136,30 @@ final class ChimeSynth {
             player.play()
         } catch {
             NSLog("Crew: can't play chime: \(error.localizedDescription)")
+        }
+    }
+
+    private let uiPlayer = AVAudioPlayerNode()
+    private var uiReady = false
+    private var uiBuffers: [String: AVAudioPCMBuffer] = [:]
+
+    /// Quiet interface sounds (send / receive), on their own player so they never cut a chime off.
+    func playUI(_ name: String) {
+        let buf = uiBuffers[name] ?? ChimeSynth.buffer(ChimeSynth.render(name))
+        guard let buf else { return }
+        uiBuffers[name] = buf
+        do {
+            if !uiReady {
+                engine.attach(uiPlayer)
+                engine.connect(uiPlayer, to: engine.mainMixerNode, format: buf.format)
+                uiPlayer.volume = 0.32
+                uiReady = true
+            }
+            if !engine.isRunning { try engine.start() }
+            uiPlayer.scheduleBuffer(buf, at: nil, options: .interrupts)
+            uiPlayer.play()
+        } catch {
+            NSLog("Crew: can't play \(name) sound: \(error.localizedDescription)")
         }
     }
 

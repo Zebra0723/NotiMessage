@@ -92,6 +92,8 @@ final class Preferences {
     var mutedAgents: Set<String> { didSet { defaults.set(Array(mutedAgents), forKey: "mutedAgents") } }
     var reactionSet: [String] { didSet { defaults.set(reactionSet, forKey: "reactionSet") } }
     var showMenuBarExtra: Bool { didSet { defaults.set(showMenuBarExtra, forKey: "showMenuBarExtra") } }
+    /// Fetch a title and picture for links in messages (like Messages does).
+    var linkPreviews: Bool { didSet { defaults.set(linkPreviews, forKey: "linkPreviews") } }
 
     static let defaultReactions = ["❤️", "👍", "👎", "😂", "‼️", "❓", "🔥", "🫡"]
 
@@ -107,6 +109,7 @@ final class Preferences {
         mutedAgents = Set(defaults.stringArray(forKey: "mutedAgents") ?? [])
         reactionSet = defaults.stringArray(forKey: "reactionSet") ?? Preferences.defaultReactions
         showMenuBarExtra = defaults.object(forKey: "showMenuBarExtra") as? Bool ?? true
+        linkPreviews = defaults.object(forKey: "linkPreviews") as? Bool ?? true
     }
 
     /// The token the app sends to whichever engine it talks to.

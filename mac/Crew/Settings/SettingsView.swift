@@ -81,6 +81,8 @@ struct GeneralSettings: View {
 
             Section("App") {
                 Toggle("Show Crew in the menu bar", isOn: $prefs.showMenuBarExtra)
+                Toggle("Show previews for links in messages", isOn: $prefs.linkPreviews)
+                    .help("Crew fetches the page's title and picture, like Messages does.")
                 LabeledContent("Version", value: Bundle.main.version)
             }
         }

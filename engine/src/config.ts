@@ -37,6 +37,8 @@ export interface Config {
   allowPublic: boolean;
   allowUnsafeTools: boolean;
   allowApiKey: boolean;
+  /** The real Comet (CometAI's /ask). Empty url/secret/handle = Comet runs on Claude here. */
+  cometai: { url: string; secret: string; handle: string; timeoutMs: number };
 }
 
 /** Minimal .env parser: KEY=VALUE, optional quotes, # comments. */
@@ -115,6 +117,12 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     allowPublic: bool(env("CREW_ALLOW_PUBLIC")),
     allowUnsafeTools: bool(env("CREW_ALLOW_UNSAFE_TOOLS")),
     allowApiKey: bool(env("CREW_ALLOW_API_KEY")),
+    cometai: {
+      url: env("COMETAI_URL") || "",
+      secret: env("COMETAI_SECRET") || "",
+      handle: env("COMETAI_HANDLE") || "",
+      timeoutMs: Number(env("COMETAI_TIMEOUT_MS") || 600_000),
+    },
     ...overrides,
   };
   for (const dir of [cfg.dataDir, join(cfg.dataDir, "attachments"), join(cfg.dataDir, "sandbox"), cfg.memoryDir, join(cfg.memoryDir, "notes")]) {

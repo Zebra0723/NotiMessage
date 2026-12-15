@@ -1,0 +1,71 @@
+#!/bin/bash
+# CI only: open the freshly built Crew.app on the macOS runner, play a short demo conversation through
+# the engine's API (demo mode: no Claude account, fake replies), and capture screenshots and a short
+# screen recording of a message being sent. Nothing here ships in the app.
+set -uo pipefail
+
+APP="$1"
+OUT="${2:-screenshots}"
+mkdir -p "$OUT"
+HOME_DIR="$HOME/Library/Application Support/Crew"
+BASE="http://127.0.0.1:4747"
+
+launch() {
+  open -n "$APP"
+  for _ in $(seq 1 60); do
+    curl -sf "$BASE/health" >/dev/null && break
+    sleep 1
+  done
+  TOKEN="$(grep '^CREW_TOKEN=' "$HOME_DIR/.env" | head -1 | cut -d= -f2-)"
+  sleep 4 # let the window draw and connect
+}
+
+api() { # api METHOD PATH [JSON]
+  curl -sf -X "$1" "$BASE$2" -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" ${3:+-d "$3"}
+}
+
+say() { # say CHAT_ID TEXT
+  api POST "/chats/$1/messages" "$(jq -n --arg t "$2" '{text: $t}')" | jq -r .id
+}
+
+quit_app() {
+  pkill -x Crew || true
+  for _ in $(seq 1 20); do pgrep -x Crew >/dev/null || break; sleep 0.5; done
+  # The bundled engine notices its app is gone within a few seconds and stops; wait for the port.
+  for _ in $(seq 1 30); do curl -sf "$BASE/health" >/dev/null || break; sleep 0.5; done
+}
+
+launch
+GROUP="$(api GET /chats | jq -r '.[] | select(.title == "The Crew") | .id' | head -1)"
+echo "group chat: $GROUP"
+
+say "$GROUP" "@comet what can you all do?" >/dev/null; sleep 3
+say "$GROUP" "@moth how did the overnight sessions go?" >/dev/null; sleep 4
+say "$GROUP" "@moth kill the broken one" >/dev/null; sleep 4
+say "$GROUP" "@gremlin I ordered a 10k resistor pack from adafruit" >/dev/null; sleep 3
+COMET_MSG="$(api GET "/chats/$GROUP/messages?limit=50" | jq -r '[.[] | select(.sender == "comet")][0].id')"
+[ -n "$COMET_MSG" ] && api PUT "/messages/$COMET_MSG/reactions/%E2%9D%A4%EF%B8%8F" >/dev/null
+say "$GROUP" "Nice one, all of you" >/dev/null; sleep 1
+say "$GROUP" "👍" >/dev/null; sleep 4
+
+screencapture -x "$OUT/crew-light.png" && echo "captured light"
+
+# A few seconds of video around one send, to see the bubble rise and the reply pop in.
+screencapture -x -v -V 7 "$OUT/crew-send.mov" &
+REC=$!
+sleep 2
+say "$GROUP" "@comet are we all set for tonight?" >/dev/null
+wait $REC && echo "captured video"
+
+# Dark mode: a DM with Comet, made the most recent chat so it opens on relaunch.
+DM="$(api POST /chats '{"kind":"dm","members":["comet"]}' | jq -r .id)"
+say "$DM" "hey Comet" >/dev/null; sleep 3
+say "$DM" "Here's the plan for tomorrow https://www.apple.com/macos/" >/dev/null; sleep 3
+quit_app
+defaults write -g AppleInterfaceStyle Dark
+launch
+sleep 4
+screencapture -x "$OUT/crew-dark.png" && echo "captured dark"
+quit_app
+defaults delete -g AppleInterfaceStyle || true
+ls -la "$OUT"

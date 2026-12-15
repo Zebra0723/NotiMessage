@@ -1,16 +1,6 @@
 import AppKit
 import SwiftUI
 
-extension Color {
-    /// iMessage-style bubble colours.
-    static let myBubble = Color(nsColor: .systemBlue)
-    static let theirBubble = Color(nsColor: NSColor(name: "theirBubble") { appearance in
-        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.231, green: 0.231, blue: 0.239, alpha: 1)
-            : NSColor(srgbRed: 0.914, green: 0.914, blue: 0.922, alpha: 1)
-    })
-}
-
 struct MessageRow: View {
     @Environment(CrewStore.self) private var store
     let message: Message
@@ -22,21 +12,26 @@ struct MessageRow: View {
 
     @State private var hovering = false
     @State private var showPicker = false
-    @State private var zoomed: AttachmentRef?
+    @State private var zoomed: ZoomedImage?
 
     private var agent: Agent { store.agent(message.sender) }
     private var mine: Bool { message.isMine }
+    private var failed: Bool { message.localState == "failed" }
+    /// Messages shows avatars and names in group conversations only.
+    private var showsAvatars: Bool { !chat.isDM }
+    private var tailGutter: CGFloat { BubbleMetrics.tail }
 
     var body: some View {
         if message.isSystem {
             systemLine
         } else if message.isApproval {
-            HStack(alignment: .bottom, spacing: 8) {
-                AgentAvatar(agent: agent, size: 28)
+            HStack(alignment: .bottom, spacing: 6) {
+                if showsAvatars { AgentAvatar(agent: agent, size: BubbleMetrics.avatar) }
                 ApprovalCard(message: message, agent: agent)
+                    .padding(.leading, tailGutter)
                 Spacer(minLength: 40)
             }
-            .padding(.top, 6)
+            .padding(.top, 10)
         } else {
             bubbleRow
         }
@@ -45,106 +40,123 @@ struct MessageRow: View {
     private var systemLine: some View {
         let prefix = (message.sender != "system" && message.sender != "me") ? "\(agent.name) · " : ""
         return Text(prefix + message.text)
-            .font(.caption)
+            .font(.system(size: 11, weight: .medium))
             .foregroundStyle(message.kind == "error" ? Color(nsColor: .systemRed) : .secondary)
             .multilineTextAlignment(.center)
+            .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
             .textSelection(.enabled)
     }
 
     private var bubbleRow: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            if mine {
-                Spacer(minLength: 80)
-                hoverActions
-            } else {
-                Group {
-                    if lastInRun { AgentAvatar(agent: agent, size: 28) } else { Color.clear }
-                }
-                .frame(width: 28, height: 28)
+        VStack(alignment: mine ? .trailing : .leading, spacing: 2) {
+            if firstInRun && !mine && showsAvatars {
+                Text(agent.name)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, BubbleMetrics.avatar + 6 + tailGutter + 12)
+                    .padding(.bottom, 1)
             }
-            VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
-                if firstInRun && !mine && !chat.isDM {
-                    Text(agent.name)
-                        .font(.caption)
-                        .foregroundStyle(agent.tint)
-                        .padding(.leading, 12)
+            HStack(alignment: .bottom, spacing: 6) {
+                if mine {
+                    Spacer(minLength: 80)
+                    hoverActions
+                    if failed { failedButton }
+                } else if showsAvatars {
+                    Group {
+                        if lastInRun { AgentAvatar(agent: agent, size: BubbleMetrics.avatar) } else { Color.clear }
+                    }
+                    .frame(width: BubbleMetrics.avatar, height: BubbleMetrics.avatar)
                 }
-                if let replyId = message.replyTo { replyQuote(replyId) }
-                ForEach(message.attachments) { att in attachmentView(att) }
-                if !message.text.isEmpty { bubble }
-                if let receipt {
-                    Text(receipt)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 4)
-                        .transition(.opacity)
+                content
+                if !mine {
+                    hoverActions
+                    Spacer(minLength: 80)
                 }
             }
-            if !mine {
-                hoverActions
-                Spacer(minLength: 80)
+            if let receipt {
+                Text(receipt)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(failed ? Color(nsColor: .systemRed) : .secondary)
+                    .padding(.trailing, tailGutter + 4)
+                    .padding(.top, 1)
+                    .transition(.opacity)
+                    .contentTransition(.opacity)
             }
         }
-        .padding(.top, firstInRun ? 6 : 0)
-        .padding(.top, message.reactions.isEmpty ? 0 : 12)
+        .padding(.top, firstInRun ? 8 : 0)
+        .padding(.top, message.reactions.isEmpty ? 0 : 14)
         .onHover { hovering = $0 }
-        .sheet(item: $zoomed) { att in
-            VStack(spacing: 0) {
-                RemoteImage(path: "/attachments/\(att.id)")
-                    .frame(minWidth: 400, maxWidth: 1000, minHeight: 300, maxHeight: 800)
-                HStack {
-                    Text(att.filename).font(.callout).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Done") { zoomed = nil }.keyboardShortcut(.defaultAction)
-                }
-                .padding(12)
+        .sheet(item: $zoomed) { z in ImageZoomSheet(image: z) { zoomed = nil } }
+    }
+
+    // MARK: content
+
+    private var content: some View {
+        VStack(alignment: mine ? .trailing : .leading, spacing: 3) {
+            if let replyId = message.replyTo { replyQuote(replyId) }
+            ForEach(localImages.indices, id: \.self) { i in
+                photo(Image(nsImage: localImages[i]))
+            }
+            ForEach(message.attachments) { att in attachmentView(att) }
+            if !message.text.isEmpty { bubble }
+            if store.prefs.linkPreviews, let url = message.text.firstWebLink {
+                LinkPreviewCard(url: url, mine: mine)
+                    .padding(mine ? .trailing : .leading, tailGutter)
             }
         }
     }
 
-    private var bubbleShape: UnevenRoundedRectangle {
-        let r: CGFloat = 17
-        let tail: CGFloat = lastInRun ? 5 : r
-        return mine
-            ? UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: r, bottomTrailingRadius: tail, topTrailingRadius: r, style: .continuous)
-            : UnevenRoundedRectangle(topLeadingRadius: r, bottomLeadingRadius: tail, bottomTrailingRadius: r, topTrailingRadius: r, style: .continuous)
+    private var localImages: [NSImage] {
+        message.localState == nil ? [] : (store.pendingImages[message.id] ?? [])
     }
 
-    private var bubble: some View {
-        MarkdownText(text: message.text, isMine: mine, highlight: highlight)
-            .foregroundStyle(mine ? Color.white : Color.primary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(mine ? Color.myBubble : Color.theirBubble, in: bubbleShape)
-            .overlay(alignment: mine ? .topLeading : .topTrailing) { reactionsBadge }
-            .help(message.date.formatted(date: .complete, time: .shortened))
-            .contextMenu { menu }
-            .popover(isPresented: $showPicker, arrowEdge: .top) { picker }
-            .frame(maxWidth: 560, alignment: mine ? .trailing : .leading)
+    @ViewBuilder private var bubble: some View {
+        if message.text.isJumboEmoji && message.replyTo == nil {
+            Text(message.text)
+                .font(.system(size: 44))
+                .padding(mine ? .trailing : .leading, tailGutter)
+                .overlay(alignment: mine ? .topLeading : .topTrailing) { reactionsBadge }
+                .contextMenu { menu }
+                .popover(isPresented: $showPicker, arrowEdge: .top) { picker }
+        } else {
+            MarkdownText(text: message.text, isMine: mine, highlight: highlight)
+                .font(.system(size: 13.5))
+                .foregroundStyle(mine ? Color.white : Color.primary)
+                .padding(.vertical, 7)
+                .padding(.leading, mine ? 12 : 12 + tailGutter)
+                .padding(.trailing, mine ? 12 + tailGutter : 12)
+                .background(MessageBubbleShape(mine: mine, tail: lastInRun).fill(mine ? Color.myBubble : Color.theirBubble))
+                .contentShape(MessageBubbleShape(mine: mine, tail: lastInRun))
+                .overlay(alignment: mine ? .topLeading : .topTrailing) { reactionsBadge }
+                .help(message.date.formatted(date: .complete, time: .shortened))
+                .contextMenu { menu }
+                .popover(isPresented: $showPicker, arrowEdge: .top) { picker }
+                .frame(maxWidth: 520, alignment: mine ? .trailing : .leading)
+        }
     }
 
+    /// Tapbacks sit on the bubble's top corner, like Messages.
     @ViewBuilder private var reactionsBadge: some View {
         if !message.reactions.isEmpty {
             let groups = Dictionary(grouping: message.reactions, by: \.emoji)
             let ordered = groups.keys.sorted { (groups[$0]?.count ?? 0, $0) > (groups[$1]?.count ?? 0, $1) }
             HStack(spacing: 2) {
                 ForEach(ordered, id: \.self) { emoji in
-                    Button {
-                        store.toggleReaction(message, emoji)
-                    } label: {
+                    Button { store.toggleReaction(message, emoji) } label: {
                         Text(groups[emoji]!.count > 1 ? "\(emoji)\(groups[emoji]!.count)" : emoji)
                             .font(.system(size: 13))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(mine ? Color.theirBubble : Color.myBubble.opacity(0.9), in: Capsule())
-            .overlay(Capsule().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
-            .offset(x: mine ? -10 : 10, y: -14)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(mine ? Color.theirBubble : Color.myBubble, in: Capsule())
+            .overlay(Capsule().stroke(Color.transcript, lineWidth: 2))
+            .offset(x: mine ? -8 : 8, y: -16)
+            .transition(.scale(scale: 0.4).combined(with: .opacity))
         }
     }
 
@@ -157,8 +169,25 @@ struct MessageRow: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
-        .opacity(hovering && !message.text.isEmpty ? 1 : 0)
-        .padding(.bottom, 6)
+        .opacity(hovering && message.localState == nil ? 1 : 0)
+        .padding(.bottom, 7)
+    }
+
+    private var failedButton: some View {
+        Menu {
+            Button("Try Again", systemImage: "arrow.clockwise") { store.retrySend(message) }
+            Button("Delete", systemImage: "trash", role: .destructive) { store.discardFailed(message) }
+        } label: {
+            Image(systemName: "exclamationmark.circle.fill")
+                .font(.system(size: 17))
+                .foregroundStyle(Color(nsColor: .systemRed))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .padding(.bottom, 7)
+        .help("Not Delivered")
     }
 
     private var picker: some View {
@@ -166,13 +195,13 @@ struct MessageRow: View {
             ForEach(store.prefs.reactionSet, id: \.self) { emoji in
                 let on = message.reactions.contains { $0.emoji == emoji && $0.sender == "me" }
                 Button {
-                    store.toggleReaction(message, emoji)
+                    withAnimation(.bubbleReceive) { store.toggleReaction(message, emoji) }
                     showPicker = false
                 } label: {
                     Text(emoji)
                         .font(.system(size: 20))
                         .frame(width: 32, height: 32)
-                        .background(on ? Color.accentColor.opacity(0.25) : .clear, in: Circle())
+                        .background(on ? Color.myBubble.opacity(0.3) : .clear, in: Circle())
                 }
                 .buttonStyle(.plain)
             }
@@ -196,37 +225,70 @@ struct MessageRow: View {
 
     @ViewBuilder private func replyQuote(_ id: String) -> some View {
         let original = store.messages[chat.id]?.first { $0.id == id }
-        let who = original.map { $0.isMine ? "You" : store.agent($0.sender).name } ?? "Message"
-        Button {
-            store.scrollTarget = id
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "arrowshape.turn.up.left.fill").font(.caption2)
-                Text("\(who): \(original?.preview ?? "…")").lineLimit(2)
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(Color.theirBubble.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        Button { store.scrollTarget = id } label: {
+            Text(original?.preview ?? "…")
+                .font(.system(size: 12))
+                .lineLimit(2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 6)
+                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.theirBubble, lineWidth: 1.5))
         }
         .buttonStyle(.plain)
         .frame(maxWidth: 420, alignment: mine ? .trailing : .leading)
+        .padding(mine ? .trailing : .leading, tailGutter)
+        .help("Show the original message")
+    }
+
+    private func photo(_ image: Image) -> some View {
+        image
+            .resizable()
+            .scaledToFit()
+            .frame(maxWidth: 300, maxHeight: 360)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+            .padding(mine ? .trailing : .leading, tailGutter)
     }
 
     @ViewBuilder private func attachmentView(_ att: AttachmentRef) -> some View {
         if att.isImage {
             RemoteImage(path: "/attachments/\(att.id)")
-                .frame(maxWidth: 280, maxHeight: 280)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .onTapGesture { zoomed = att }
+                .frame(maxWidth: 300, maxHeight: 360)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.06)))
+                .padding(mine ? .trailing : .leading, tailGutter)
+                .onTapGesture { zoomed = ZoomedImage(id: att.id, filename: att.filename) }
                 .help(att.filename)
         } else {
             Label(att.filename, systemImage: "doc.fill")
                 .font(.callout)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(Color.theirBubble, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color.theirBubble, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .padding(mine ? .trailing : .leading, tailGutter)
+        }
+    }
+}
+
+struct ZoomedImage: Identifiable {
+    var id: String
+    var filename: String
+}
+
+private struct ImageZoomSheet: View {
+    let image: ZoomedImage
+    let done: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RemoteImage(path: "/attachments/\(image.id)")
+                .frame(minWidth: 400, maxWidth: 1000, minHeight: 300, maxHeight: 800)
+            HStack {
+                Text(image.filename).font(.callout).foregroundStyle(.secondary)
+                Spacer()
+                Button("Done", action: done).keyboardShortcut(.defaultAction)
+            }
+            .padding(12)
         }
     }
 }
@@ -258,16 +320,17 @@ struct ApprovalCard: View {
                 if a.isPending {
                     HStack {
                         Button("Deny", role: .cancel) { decide(a, approve: false) }
+                            .buttonStyle(.glass)
                             .controlSize(.large)
                         Spacer()
                         Button { decide(a, approve: true) } label: {
                             Text("Approve").frame(minWidth: 90)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.glassProminent)
                         .controlSize(.large)
                     }
                     .disabled(busy)
-                    Text("Nothing happens until you tap Approve.")
+                    Text("Nothing happens until you click Approve.")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
                 } else {
@@ -277,9 +340,8 @@ struct ApprovalCard: View {
         }
         .padding(14)
         .frame(width: 330, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(agent.tint.opacity(0.4), lineWidth: 1))
-        .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+        .background(Color.theirBubble.opacity(0.55), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(agent.tint.opacity(0.35), lineWidth: 1))
     }
 
     private func decide(_ a: Approval, approve: Bool) {
@@ -311,25 +373,36 @@ struct ApprovalCard: View {
     }
 }
 
+/// The iMessage typing bubble: three pulsing dots in a grey bubble with two little "thought" circles.
 struct TypingIndicator: View {
     let agent: Agent
+    var showAvatar = true
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 8) {
-            AgentAvatar(agent: agent, size: 28)
-            TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
-                let t = ctx.date.timeIntervalSinceReferenceDate
-                HStack(spacing: 4) {
-                    ForEach(0..<3, id: \.self) { i in
-                        Circle()
-                            .fill(Color.secondary)
-                            .frame(width: 7, height: 7)
-                            .opacity(0.35 + 0.65 * max(0, sin(t * 2 * .pi / 1.2 - Double(i) * 0.7)))
+        HStack(alignment: .bottom, spacing: 6) {
+            if showAvatar {
+                AgentAvatar(agent: agent, size: BubbleMetrics.avatar)
+            }
+            ZStack(alignment: .bottomLeading) {
+                Circle().fill(Color.theirBubble).frame(width: 5, height: 5).offset(x: -2, y: 4)
+                Circle().fill(Color.theirBubble).frame(width: 11, height: 11).offset(x: 3, y: -1)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
+                    let t = ctx.date.timeIntervalSinceReferenceDate
+                    HStack(spacing: 5) {
+                        ForEach(0..<3, id: \.self) { i in
+                            let wave = max(0, sin(t * 2 * .pi / 1.3 - Double(i) * 0.75))
+                            Circle()
+                                .fill(Color.secondary)
+                                .frame(width: 8, height: 8)
+                                .opacity(0.3 + 0.55 * wave)
+                                .scaleEffect(0.9 + 0.12 * wave)
+                        }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color.theirBubble, in: Capsule())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .background(Color.theirBubble, in: Capsule())
+                .padding(.leading, BubbleMetrics.tail)
             }
             Spacer()
         }

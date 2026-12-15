@@ -328,6 +328,9 @@ export class AgentRegistry {
     return this.agents.get(id);
   }
 
+  /** Set by the engine: the host answers through CometAI when that bridge is connected. */
+  brainOf: (c: AgentConfig) => AgentDTO["brain"] = () => "claude";
+
   host(): AgentState | undefined {
     return [...this.agents.values()].find((s) => s.config.role === "host" && !s.loadError);
   }
@@ -387,6 +390,7 @@ export class AgentRegistry {
       enabled: c.enabled,
       settings: c.settings,
       persona: c.persona,
+      brain: this.brainOf(c),
       status: reason ? "down" : "up",
       statusReason: reason,
       warnings: s.warnings,

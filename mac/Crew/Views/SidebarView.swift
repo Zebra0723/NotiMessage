@@ -220,41 +220,37 @@ struct ChatRow: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
+            // Messages puts the unread dot in a gutter left of the photo.
+            Circle()
+                .fill(chat.unread > 0 ? (chat.muted ? Color.secondary : Color.myBubble) : .clear)
+                .frame(width: 9, height: 9)
+                .frame(width: 16)
             ChatAvatar(chat: chat, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
+                .padding(.trailing, 10)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
                     Text(title)
-                        .font(.body.weight(chat.unread > 0 ? .semibold : .medium))
+                        .font(.system(size: 13, weight: .semibold))
                         .lineLimit(1)
                     if chat.muted {
-                        Image(systemName: "bell.slash.fill").font(.caption2).foregroundStyle(.secondary)
+                        Image(systemName: "bell.slash.fill").font(.system(size: 9)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 4)
                     Text(Stamp.short(chat.lastMessage?.date ?? chat.updatedDate))
-                        .font(.caption)
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                 }
-                HStack(alignment: .top) {
-                    Text(preview)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .italic(store.typing[chat.id]?.isEmpty == false)
-                        .lineLimit(2)
-                    Spacer(minLength: 4)
-                    if chat.unread > 0 {
-                        Text(chat.unread > 99 ? "99+" : String(chat.unread))
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(chat.muted ? Color.secondary : Color.accentColor, in: Capsule())
-                    }
-                }
+                Text(preview)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .italic(store.typing[chat.id]?.isEmpty == false)
+                    .lineLimit(2, reservesSpace: true)
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
+        .padding(.leading, -4)
         .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title)\(chat.unread > 0 ? ", \(chat.unread) unread" : ""), \(preview)")
     }
 }

@@ -27,6 +27,10 @@ final class CrewStore {
     var demo = false
     var soundPresets: [String] = ChimeSynth.presets
     var lastError: String?
+    var cometai: CometAIStatus?
+    /// Photos of my bubbles that are still on their way to the engine, keyed by message id.
+    var pendingImages: [String: [NSImage]] = [:]
+    private var failedSends: [String: (text: String, attachments: [PendingAttachment], replyTo: String?)] = [:]
 
     // UI coordination
     var selectedChatId: String? { didSet { if let id = selectedChatId { openedChat(id) } } }
@@ -140,6 +144,7 @@ final class CrewStore {
             userName = b.userName
             demo = b.demo
             soundPresets = b.soundPresets
+            cometai = b.cometai
             setAgents(b.agents)
             chats = b.chats
             lastError = nil
@@ -163,7 +168,14 @@ final class CrewStore {
         switch ev {
         case .message(let m):
             let isNew = !(messages[m.chatId]?.contains { $0.id == m.id } ?? false)
-            upsert(m)
+            if isNew && m.chatId == selectedChatId {
+                // Replies pop in; my own messages sent from elsewhere (a notification reply, the
+                // API) rise like ones typed here.
+                withAnimation(m.isMine ? .bubbleSend : .bubbleReceive) { upsert(m) }
+                if !m.isMine { playReceiveSound(m) }
+            } else {
+                upsert(m)
+            }
             if isNew { notifyIfNeeded(m) }
             if m.chatId == selectedChatId && appIsActive && !m.isMine { markRead(m.chatId) }
         case .messageUpdated(let m):
@@ -207,6 +219,13 @@ final class CrewStore {
         if prefs.isMuted(agent.id) { return }
         if appIsActive && selectedChatId == m.chatId { return }
         Notifier.shared.post(chat: chat, message: m, agent: agent, withSound: prefs.soundsOn)
+    }
+
+    /// The soft "you've got a reply" sound for the chat you're looking at (others get a notification).
+    private func playReceiveSound(_ m: Message) {
+        guard appIsActive, prefs.soundsOn, !m.isSystem, m.sender != "system" else { return }
+        guard let c = chat(m.chatId), !c.muted, !prefs.isMuted(m.sender) else { return }
+        ChimeSynth.shared.playUI("receive")
     }
 
     func updateBadge() {
@@ -262,26 +281,62 @@ final class CrewStore {
         for c in chats where c.unread > 0 { markRead(c.id) }
     }
 
+    /// Show my bubble straight away (it rises out of the compose field), then deliver it. The engine
+    /// keeps the id I made up, so its echo replaces the bubble instead of adding a second one.
+    @discardableResult
     func send(chatId: String, text: String, attachments: [PendingAttachment]) async -> Bool {
-        guard let api else { return false }
+        let replyTo = replyingTo[chatId]?.id
+        replyingTo[chatId] = nil
+        drafts[chatId] = nil
+        return await deliver(chatId: chatId, text: text, attachments: attachments, replyTo: replyTo)
+    }
+
+    private func deliver(chatId: String, text: String, attachments: [PendingAttachment], replyTo: String?) async -> Bool {
+        guard let api else {
+            lastError = "Not connected to the engine."
+            return false
+        }
+        let clientId = "msg_c" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24))
+        var pending = Message(
+            seq: Int.max / 2, id: clientId, chatId: chatId, sender: "me", kind: "text", text: text,
+            replyTo: replyTo, attachments: [], mentions: [], meta: [:], readBy: [],
+            createdAt: Date().timeIntervalSince1970 * 1000, reactions: [], approval: nil, localState: "sending"
+        )
+        pendingImages[clientId] = attachments.compactMap(\.preview)
+        if messages[chatId] == nil { messages[chatId] = [] }
+        withAnimation(.bubbleSend) { upsert(pending) }
+        if prefs.soundsOn { ChimeSynth.shared.playUI("send") }
         do {
             var ids: [String] = []
             for a in attachments {
                 let ref: AttachmentRef = try await api.upload("POST", "/attachments", data: a.data, mime: a.mime, filename: a.filename)
                 ids.append(ref.id)
             }
-            var body: [String: Any] = ["text": text, "attachments": ids]
-            if let reply = replyingTo[chatId] { body["replyTo"] = reply.id }
+            var body: [String: Any] = ["text": text, "attachments": ids, "clientId": clientId]
+            if let replyTo { body["replyTo"] = replyTo }
             let m: Message = try await api.send("POST", "/chats/\(chatId)/messages", json: body)
-            if messages[chatId] == nil { messages[chatId] = [] }
             upsert(m)
-            replyingTo[chatId] = nil
-            drafts[chatId] = nil
+            pendingImages[clientId] = nil
             return true
         } catch {
+            pending.localState = "failed"
+            failedSends[clientId] = (text, attachments, replyTo)
+            withAnimation(.snappy) { upsert(pending) }
             lastError = "Couldn't send: \(error.localizedDescription)"
             return false
         }
+    }
+
+    func retrySend(_ m: Message) {
+        guard let saved = failedSends.removeValue(forKey: m.id) else { return }
+        discardFailed(m)
+        Task { _ = await deliver(chatId: m.chatId, text: saved.text, attachments: saved.attachments, replyTo: saved.replyTo) }
+    }
+
+    func discardFailed(_ m: Message) {
+        failedSends[m.id] = nil
+        pendingImages[m.id] = nil
+        withAnimation(.snappy) { messages[m.chatId]?.removeAll { $0.id == m.id } }
     }
 
     private func replyFromNotification(chatId: String, agentId: String, text: String) {
@@ -433,6 +488,32 @@ final class CrewStore {
 
     func saveMemory(_ text: String) async throws {
         try await api?.call("PUT", "/memory", json: ["text": text])
+    }
+
+    // MARK: the real Comet (CometAI)
+
+    func refreshCometAI() async {
+        guard let api else { return }
+        cometai = try? await api.get("/cometai")
+    }
+
+    func saveCometAI(url: String, handle: String, secret: String?) async throws {
+        guard let api else { throw APIError(status: 0, message: "Not connected to the engine.") }
+        var body: [String: Any] = ["url": url, "handle": handle]
+        if let secret, !secret.isEmpty { body["secret"] = secret }
+        cometai = try await api.send("PUT", "/cometai", json: body)
+    }
+
+    func testCometAI(url: String, secret: String?) async -> CometAITestResult? {
+        guard let api else { return nil }
+        var body: [String: Any] = ["url": url]
+        if let secret, !secret.isEmpty { body["secret"] = secret }
+        return try? await api.send("POST", "/cometai/test", json: body)
+    }
+
+    func disconnectCometAI() async throws {
+        guard let api else { throw APIError(status: 0, message: "Not connected to the engine.") }
+        cometai = try await api.send("DELETE", "/cometai")
     }
 
     func usage(days: Int) async throws -> UsageReport? {

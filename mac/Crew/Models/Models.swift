@@ -101,8 +101,11 @@ struct Agent: Codable, Identifiable, Hashable {
     var status: String
     var statusReason: String?
     var warnings: [String]
+    /// "cometai" when this agent (the host) answers through the user's CometAI server.
+    var brain: String?
 
     var isUp: Bool { status == "up" }
+    var usesCometAI: Bool { brain == "cometai" }
     var isHost: Bool { role == "host" }
     var tint: Color { Color(hex: color) ?? .gray }
 
@@ -166,6 +169,8 @@ struct Message: Codable, Identifiable, Hashable {
     var createdAt: Double
     var reactions: [Reaction]
     var approval: Approval?
+    /// Only on my own bubbles before the engine has them: "sending" or "failed". Never sent by the engine.
+    var localState: String?
 
     var date: Date { Date(timeIntervalSince1970: createdAt / 1000) }
     var isMine: Bool { sender == "me" }
@@ -213,6 +218,23 @@ struct Bootstrap: Decodable {
     var chats: [Chat]
     var pendingApprovals: [Approval]
     var soundPresets: [String]
+    var cometai: CometAIStatus?
+}
+
+/// The bridge to the user's own CometAI server. The secret is never sent back by the engine.
+struct CometAIStatus: Decodable, Hashable {
+    var connected: Bool
+    var url: String
+    var handle: String
+    var secretSet: Bool
+}
+
+struct CometAITestResult: Decodable, Hashable {
+    var ok: Bool
+    var reachable: Bool
+    var authOk: Bool
+    var relays: Int?
+    var error: String?
 }
 
 struct AgentUsage: Decodable, Identifiable, Hashable {

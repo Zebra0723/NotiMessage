@@ -7,6 +7,10 @@ if [ "$(uname -m)" != "arm64" ]; then
   echo "Crew is built for Apple silicon Macs (M1 and later)." >&2
   exit 1
 fi
+if [ "$(sw_vers -productVersion | cut -d. -f1)" -lt 26 ]; then
+  echo "Crew needs macOS 26 (Tahoe) or later. This Mac has macOS $(sw_vers -productVersion)." >&2
+  exit 1
+fi
 
 URL="https://github.com/Zebra0723/AIFriend/releases/download/latest/Crew-mac.zip"
 TMP="$(mktemp -d)"

@@ -5,6 +5,7 @@ import { ACTIONS, PROVIDERS, agentReadiness } from "./actions";
 import { AgentRegistry } from "./agents";
 import { makeClaudeRunner, type ClaudeRunner } from "./claude";
 import { CREW_HOME, ENV_PATH, loadConfig, resolveBindHost, writeEnvKeys, type Config } from "./config";
+import { CometAIBridge, normalizeCometUrl } from "./cometai";
 import { Crew } from "./crew";
 import { Store } from "./db";
 import { startServer, type CrewServer } from "./server";
@@ -31,12 +32,27 @@ export interface Engine {
   stop(): void;
 }
 
-export function startEngine(cfg: Config, opts: { runner?: ClaudeRunner; host?: string; port?: number; quiet?: boolean } = {}): Engine {
+export function makeCometBridge(cfg: Config, persist: (u: Record<string, string>) => void = writeEnvKeys, fetchImpl?: ConstructorParameters<typeof CometAIBridge>[2]): CometAIBridge {
+  let url = "";
+  try {
+    url = normalizeCometUrl(cfg.cometai.url);
+  } catch (e) {
+    console.log(`! COMETAI_URL ignored: ${(e as Error).message}`);
+  }
+  return new CometAIBridge({ ...cfg.cometai, url }, persist, fetchImpl);
+}
+
+export function startEngine(
+  cfg: Config,
+  opts: { runner?: ClaudeRunner; host?: string; port?: number; quiet?: boolean; persistEnv?: (u: Record<string, string>) => void } = {},
+): Engine {
   const store = Store.open(cfg.dataDir);
   const registry = makeRegistry(cfg);
   registry.load();
   let broadcast: (ev: ServerEvent) => void = () => {};
-  const crew = new Crew(store, registry, cfg, opts.runner ?? makeClaudeRunner(cfg), (ev) => broadcast(ev));
+  const comet = makeCometBridge(cfg, opts.persistEnv);
+  registry.brainOf = (c) => (c.role === "host" && comet.connected ? "cometai" : "claude");
+  const crew = new Crew(store, registry, cfg, opts.runner ?? makeClaudeRunner(cfg), (ev) => broadcast(ev), comet);
   const host = opts.host ?? resolveBindHost(cfg);
   const http = startServer(crew, cfg, host, opts.port ?? cfg.port);
   broadcast = http.broadcast;
@@ -44,7 +60,8 @@ export function startEngine(cfg: Config, opts: { runner?: ClaudeRunner; host?: s
   if (!opts.quiet) {
     for (const s of registry.list()) {
       const d = registry.dto(s);
-      console.log(`  ${d.emoji} ${d.name.padEnd(10)} ${d.status === "up" ? "up" : `DOWN: ${d.statusReason}`}`);
+      const via = d.brain === "cometai" ? ` (via CometAI at ${comet.status().url})` : "";
+      console.log(`  ${d.emoji} ${d.name.padEnd(10)} ${d.status === "up" ? "up" : `DOWN: ${d.statusReason}`}${via}`);
       for (const w of s.warnings) console.log(`     ! ${w}`);
     }
   }

@@ -3,9 +3,10 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, chmodSync, openSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { COMPILED, CREW_HOME, ENGINE_DIR, ENV_PATH, VERSION, loadConfig, resolveBindHost, writeEnvKeys } from "./config";
+import { COMPILED, CREW_HOME, ENGINE_DIR, ENV_PATH, VERSION, loadConfig, parseEnv, resolveBindHost, writeEnvKeys } from "./config";
+import { settingsFromCometEnv } from "./cometai";
 import { Store } from "./db";
-import { makeRegistry } from "./index";
+import { makeCometBridge, makeRegistry } from "./index";
 import { AGENT_ID_RE, defaultAgent, serializeAgent } from "./agents";
 import { mothSettings, runRemote } from "./tools/moth";
 
@@ -253,6 +254,58 @@ WantedBy=default.target
   }
 }
 
+/** `crew comet …`: connect Comet to CometAI from a terminal (handy when the engine runs on a server). */
+async function comet(args: string[]): Promise<void> {
+  const cfg = loadConfig();
+  const bridge = makeCometBridge(cfg);
+  const sub = args[0] ?? "status";
+  const show = () => {
+    const st = bridge.status();
+    console.log(st.connected ? `Comet answers through CometAI at ${st.url} as ${st.handle}.` : "Comet runs on Claude here (not connected to CometAI).");
+  };
+  if (sub === "status") return show();
+  if (sub === "disconnect") {
+    bridge.disconnect();
+    show();
+    return restart();
+  }
+  if (sub === "test") {
+    const t = await bridge.test();
+    console.log(t.ok ? `✓ CometAI is up (${t.relays ?? 0} relay(s) connected) and the secret is right.` : `✗ ${t.error}`);
+    return;
+  }
+  if (sub === "connect") {
+    const envIdx = args.indexOf("--env");
+    let fromEnv: ReturnType<typeof settingsFromCometEnv> = {};
+    if (envIdx >= 0) {
+      const path = args[envIdx + 1];
+      if (!path || !existsSync(path)) {
+        console.error("usage: crew comet connect --env /path/to/CometAI/.env");
+        process.exit(1);
+      }
+      fromEnv = settingsFromCometEnv(parseEnv(readFileSync(path, "utf8")));
+    }
+    const pick = (flag: string) => {
+      const i = args.indexOf(flag);
+      return i >= 0 ? args[i + 1] : undefined;
+    };
+    const url = pick("--url") ?? fromEnv.url;
+    const handle = pick("--handle") ?? fromEnv.handle;
+    const secret = fromEnv.secret ?? readHidden("CometAI's RELAY_SHARED_SECRET (input hidden): ");
+    try {
+      bridge.save({ url, handle, secret });
+    } catch (e) {
+      console.error(`Nothing saved: ${(e as Error).message}`);
+      process.exit(1);
+    }
+    const t = await bridge.test();
+    console.log(t.ok ? "✓ Connected." : `! Saved, but the test failed: ${t.error}`);
+    show();
+    return restart();
+  }
+  console.log("usage: crew comet [status | test | connect [--env PATH] [--url URL] [--handle HANDLE] | disconnect]");
+}
+
 const HELP = `crew: run a crew of Claude agents
 
   crew start                 run the engine in this terminal
@@ -263,6 +316,8 @@ const HELP = `crew: run a crew of Claude agents
   crew usage [days]          tokens per agent (default 30 days)
   crew agent new <id> [name] scaffold agents/<id>.md
   crew install-service       write a systemd (Linux) / launchd (Mac) service file
+  crew comet connect --env /path/to/CometAI/.env
+                             answer as Comet through your CometAI server (status | test | disconnect)
 `;
 
 async function main(argv: string[]): Promise<void> {
@@ -302,6 +357,9 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "install-service":
       installService();
+      break;
+    case "comet":
+      await comet(rest);
       break;
     case "mock-claude":
       // Demo mode inside the bundled binary: this same file plays a fake `claude`.

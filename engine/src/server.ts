@@ -87,8 +87,29 @@ export function createApp(crew: Crew, cfg: Config) {
       chats: crew.chatDTOs(),
       pendingApprovals: store.listApprovals("pending"),
       soundPresets: SOUND_PRESETS,
+      cometai: crew.comet.status(),
     }),
   );
+
+  // ---- the real Comet (CometAI bridge). The secret goes in, never comes back out. ----
+  on("GET", "/cometai", () => json(crew.comet.status()));
+  on("PUT", "/cometai", async (req) => {
+    let status;
+    try {
+      status = crew.comet.save(await body(req));
+    } catch (e) {
+      if (e instanceof HttpError) throw e;
+      throw new HttpError(400, (e as Error).message);
+    }
+    crew.emitAgents();
+    return json(status);
+  });
+  on("DELETE", "/cometai", () => {
+    const status = crew.comet.disconnect();
+    crew.emitAgents();
+    return json(status);
+  });
+  on("POST", "/cometai/test", async (req) => json(await crew.comet.test(await body(req).catch(() => ({})))));
 
   // ---- agents ----
   on("GET", "/agents", () => json(agents.dtos()));

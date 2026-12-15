@@ -83,9 +83,10 @@ struct ContentView: View {
             actions().controlSize(.small)
         }
         .font(.callout)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.top, 6)
     }
 }

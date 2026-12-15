@@ -235,6 +235,17 @@ describe("chat features", () => {
     const found = (await api<MessageDTO[]>("GET", `/search?q=${encodeURIComponent("api-refactor")}`)).data;
     expect(found.length).toBeGreaterThan(0);
   });
+  test("my message keeps the app's clientId, and a retry doesn't duplicate it", async () => {
+    const chat = (await api<ChatDTO>("POST", "/chats", { kind: "group", title: "ids", members: ["gremlin"] })).data;
+    const first = await api<MessageDTO>("POST", `/chats/${chat.id}/messages`, { text: "hello", clientId: "msg_cAbCdEfGh123" });
+    expect(first.data.id).toBe("msg_cAbCdEfGh123");
+    const again = await api<MessageDTO>("POST", `/chats/${chat.id}/messages`, { text: "hello", clientId: "msg_cAbCdEfGh123" });
+    expect(again.data.seq).toBe(first.data.seq);
+    expect((await api("POST", `/chats/${chat.id}/messages`, { text: "x", clientId: "nope" })).status).toBe(400);
+    expect((await api("POST", `/chats/${group.id}/messages`, { text: "x", clientId: "msg_cAbCdEfGh123" })).status).toBe(409);
+    await e.crew.idle();
+  });
+
   test("mentioning someone outside a group adds them", async () => {
     const small = (await api<ChatDTO>("POST", "/chats", { kind: "group", title: "Bench", members: ["gremlin"] })).data;
     const after = await say(small, "@comet hey");

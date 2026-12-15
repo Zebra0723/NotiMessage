@@ -3,6 +3,7 @@ import { actionById, providerById } from "./actions";
 import type { AgentRegistry } from "./agents";
 import type { ClaudeResult, ClaudeRunner } from "./claude";
 import type { Config } from "./config";
+import { extractHandoffLines, type CometAIBridge } from "./cometai";
 import { buildUserContent, systemPrompt, triggerHasImages } from "./context";
 import { newId, type Store } from "./db";
 import { pickRoute, nextTier, minTier, type Route } from "./router";
@@ -41,6 +42,7 @@ export class Crew {
     readonly cfg: Config,
     private runner: ClaudeRunner,
     private emit: (ev: ServerEvent) => void,
+    readonly comet: CometAIBridge,
   ) {}
 
   async idle(): Promise<void> {
@@ -166,9 +168,21 @@ export class Crew {
   // ---------------- my messages ----------------
 
   /** Store my message, then dispatch agents in the background. Returns immediately. */
-  postUserMessage(chatId: string, input: { text?: unknown; replyTo?: unknown; attachments?: unknown }): MessageDTO {
+  postUserMessage(chatId: string, input: { text?: unknown; replyTo?: unknown; attachments?: unknown; clientId?: unknown }): MessageDTO {
     const chat = this.store.getChat(chatId);
     if (!chat || chat.archived) throw new HttpError(404, "no such chat");
+    // The app shows my bubble before the server answers, under an id it made up; keep that id so the
+    // echo replaces the bubble instead of adding a second one. A retry of the same send is a no-op.
+    let id: string | undefined;
+    if (input.clientId !== undefined) {
+      if (typeof input.clientId !== "string" || !/^msg_c[A-Za-z0-9_-]{8,40}$/.test(input.clientId)) throw new HttpError(400, "bad clientId");
+      const existing = this.store.getMessage(input.clientId);
+      if (existing) {
+        if (existing.chatId !== chatId || existing.sender !== "me") throw new HttpError(409, "clientId already used");
+        return this.messageDTO(existing);
+      }
+      id = input.clientId;
+    }
     const rawText = String(input.text ?? "").slice(0, MAX_TEXT);
     const attachments = (Array.isArray(input.attachments) ? input.attachments : [])
       .slice(0, 10)
@@ -179,7 +193,7 @@ export class Crew {
     const replyTo = typeof input.replyTo === "string" && this.store.getMessage(input.replyTo)?.chatId === chatId ? input.replyTo : null;
     const { text, redacted } = redactSecrets(rawText);
     const mentions = extractMentions(text, this.agents.mentionTargets());
-    const msg = this.store.addMessage({ chatId, sender: "me", text, replyTo, attachments, mentions: mentions.ids });
+    const msg = this.store.addMessage({ id, chatId, sender: "me", text, replyTo, attachments, mentions: mentions.ids });
     this.emitMessage(msg);
     this.emitChat(chatId);
     if (redacted) {
@@ -240,6 +254,7 @@ export class Crew {
     if (this.store.markReadBy(trigger.id, agentId)) this.emitMessage(this.store.getMessage(trigger.id)!, true);
     this.emit({ type: "typing", chatId: chat.id, agentId, typing: true });
     try {
+      if (this.agents.brainOf(agent) === "cometai") return await this.askCometAI(agent, chat, trigger, opts);
       const taskText = opts.handoff ? opts.handoff.task : trigger.text;
       const providerTexts: string[] = [];
       for (const pid of agent.context) {
@@ -282,6 +297,67 @@ export class Crew {
     } finally {
       this.emit({ type: "typing", chatId: chat.id, agentId, typing: false });
     }
+  }
+
+  /**
+   * The real Comet: one turn on the user's CometAI server. Crew still decides who is asked and caps
+   * handoffs; CometAI decides what Comet does on the server, under its own rails and audit log.
+   */
+  private async askCometAI(agent: AgentConfig, chat: Chat, trigger: Message, opts: InvokeOpts): Promise<void> {
+    const started = Date.now();
+    const r = await this.comet.ask(this.cometText(agent, chat, trigger));
+    this.store.logUsage({
+      agentId: agent.id,
+      chatId: chat.id,
+      messageId: trigger.id,
+      model: "cometai",
+      tier: "cometai",
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0,
+      durationMs: Date.now() - started,
+      escalated: false,
+      ok: r.ok,
+    });
+    if (!r.ok) {
+      this.markRuntime(agent.id, r.error);
+      return this.reportDown(chat, agent.id, r.error);
+    }
+    this.markRuntime(agent.id, undefined);
+    if (!r.reply.trim()) {
+      this.note(chat, `${agent.name} was already busy with something (maybe a text from your phone), so it added this to that. Its answer goes to Messages.`);
+      return;
+    }
+    // CometAI's reply is output from another system: same guards as any agent reply, and only
+    // explicit HANDOFF lines (or crew blocks) can wake another agent.
+    const parsed = parseAgentOutput(r.reply);
+    const lines = extractHandoffLines(parsed.text);
+    parsed.text = lines.text;
+    parsed.handoffs.push(...lines.handoffs);
+    parsed.escalate = false;
+    await this.handleOutput(agent, chat, trigger, parsed, opts, { brain: "cometai", hop: opts.hop, durationMs: Date.now() - started });
+  }
+
+  /** What CometAI is sent: my message, plus (in a group) who else is here and how to hand off. */
+  private cometText(agent: AgentConfig, chat: Chat, trigger: Message): string {
+    // "@comet /status" should reach CometAI as "/status", so its commands keep working from Crew.
+    const own = new RegExp(`^\\s*@(?:${[agent.id, agent.name].map((n) => n.replace(/[^A-Za-z0-9_-]/g, "")).filter(Boolean).join("|")})\\b[\\s,:]*`, "i");
+    let text = trigger.text.replace(own, "").trim() || trigger.text.trim();
+    if (trigger.replyTo) {
+      const quoted = this.store.getMessage(trigger.replyTo);
+      if (quoted?.text) text = `[Replying to ${quoted.sender === "me" ? "my own message" : this.name(quoted.sender)}: "${quoted.text.slice(0, 300)}"]\n${text}`;
+    }
+    if (trigger.attachments.length) text += `\n[I attached ${trigger.attachments.length} file(s) in Crew that can't be forwarded yet.]`;
+    const others = chat.members
+      .filter((id) => id !== agent.id && !this.agents.hardDownReason(id))
+      .map((id) => this.agents.get(id)!.config)
+      .map((c) => `@${c.id}${c.job ? ` (${c.job.replace(/\s+/g, " ").slice(0, 80)})` : ""}`);
+    if (chat.kind === "group" && others.length) {
+      text += `\n\n[Sent from Crew, a group chat where ${others.join(", ")} also work. If one of them should do this instead, answer with just a line "HANDOFF @name: the task".]`;
+    }
+    return text;
   }
 
   private markRuntime(agentId: string, err: string | undefined): void {

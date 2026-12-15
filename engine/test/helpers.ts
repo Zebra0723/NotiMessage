@@ -29,7 +29,7 @@ export function testEngine(overrides: Partial<Config> = {}): TestEngine {
     hostSpec: "127.0.0.1",
     ...overrides,
   });
-  const engine = startEngine(cfg, { host: "127.0.0.1", port: 0, quiet: true });
+  const engine = startEngine(cfg, { host: "127.0.0.1", port: 0, quiet: true, persistEnv: () => {} });
   const events: ServerEvent[] = [];
   return {
     ...engine,
