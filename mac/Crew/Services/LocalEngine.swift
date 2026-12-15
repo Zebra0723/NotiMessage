@@ -189,7 +189,7 @@ final class LocalEngine {
         clear
         echo "Crew: getting a token for your Claude subscription."
         echo "Sign in in the browser that opens. When a token starting with sk-ant-oat appears below,"
-        echo "copy it and paste it into Crew › Settings › General › Claude."
+        echo "copy it and paste it into Settings (⌘,) › General › Claude."
         echo
         '\(claude.replacingOccurrences(of: "'", with: "'\\''"))' setup-token
         echo
