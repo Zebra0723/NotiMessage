@@ -1,0 +1,88 @@
+name: Build Mac app
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    env:
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Test the engine
+        working-directory: engine
+        run: |
+          bun install --frozen-lockfile
+          bunx tsc --noEmit -p tsconfig.json
+          bun test
+
+      - name: Build the engine into one file for the app
+        working-directory: engine
+        run: |
+          mkdir -p ../mac/Crew/Engine
+          bun build --compile --minify --target=bun-darwin-arm64 ./src/cli.ts --outfile ../mac/Crew/Engine/crew-engine
+          ../mac/Crew/Engine/crew-engine version
+
+      - name: Pick the newest Xcode
+        run: |
+          XCODE="$(ls -d /Applications/Xcode_*.app | grep -iv beta | sort -V | tail -1)"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
+
+      - name: Build Crew.app
+        run: |
+          set -o pipefail
+          xcodebuild -project mac/Crew.xcodeproj -target Crew -configuration Release \
+            SYMROOT="$PWD/mac/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|unavailable)|BUILD (SUCCEEDED|FAILED)" || true
+          test -d mac/build/Release/Crew.app
+
+      - name: Report compile errors
+        if: failure()
+        run: |
+          # Turn compiler errors into annotations (readable from the checks API).
+          grep -E ": error: " build.log | sed "s#$GITHUB_WORKSPACE/##" | sort -u > errors.txt || true
+          echo "$(wc -l < errors.txt) compile errors"
+          split -l 8 errors.txt chunk_ || true
+          for f in chunk_*; do
+            [ -f "$f" ] || continue
+            msg="$(sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g' "$f")"
+            echo "::error title=Swift compile errors::$msg"
+          done
+          tail -40 build.log
+
+      - name: Package
+        run: |
+          codesign --verify --verbose mac/build/Release/Crew.app || true
+          ditto -c -k --keepParent mac/build/Release/Crew.app Crew-mac.zip
+          ls -la Crew-mac.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Crew-mac
+          path: Crew-mac.zip
+
+      - name: Publish to the "latest" release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Crew-mac.zip \
+            --target "${{ github.sha }}" \
+            --title "Crew for Mac, version $VERSION" \
+            --notes "Install or update: paste this into Terminal:
+
+          bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/AIFriend/HEAD/scripts/install-mac.sh)
+
+          For Apple silicon Macs (M1 and later). Version $VERSION, built from ${{ github.sha }}."

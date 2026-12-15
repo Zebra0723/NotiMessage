@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, chmodSync, openSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { ENGINE_DIR, ENV_PATH, loadConfig, resolveBindHost, writeEnvKeys } from "./config";
+import { ENGINE_DIR, ENV_PATH, VERSION, loadConfig, resolveBindHost, writeEnvKeys } from "./config";
 import { Store } from "./db";
 import { makeRegistry } from "./index";
 import { AGENT_ID_RE, defaultAgent, serializeAgent } from "./agents";
@@ -301,6 +301,10 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "install-service":
       installService();
+      break;
+    case "version":
+    case "--version":
+      console.log(`crew engine ${VERSION}`);
       break;
     default:
       console.log(HELP);
