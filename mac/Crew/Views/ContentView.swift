@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
@@ -47,14 +48,21 @@ struct ContentView: View {
     }
 
     @ViewBuilder private var banner: some View {
-        if store.connection != .connected {
+        if store.prefs.useBuiltInEngine, case .failed(let why) = store.engine.state {
+            bannerRow(icon: "exclamationmark.octagon", text: why, tint: .red) {
+                Button("Open Log") { NSWorkspace.shared.open(LocalEngine.logURL) }
+                Button("Restart Engine") { Task { await store.restartEngine() } }
+            }
+        } else if store.prefs.useBuiltInEngine && store.engine.state == .starting {
+            bannerRow(icon: nil, text: "Starting the engine…", tint: .secondary) { EmptyView() }
+        } else if store.connection != .connected {
             bannerRow(
                 icon: store.connection == .connecting ? nil : "bolt.horizontal.circle",
                 text: store.connection.label,
                 tint: .orange
             ) {
                 Button("Settings…") { openSettings() }
-                Button("Retry") { store.connect() }
+                Button("Retry") { Task { await store.restartEngine() } }
             }
         } else if let err = store.lastError {
             bannerRow(icon: "exclamationmark.triangle", text: err, tint: .red) {

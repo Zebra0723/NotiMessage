@@ -1,11 +1,20 @@
 // Engine configuration: read from engine/.env (and the process environment).
 import { existsSync, readFileSync, writeFileSync, chmodSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { networkInterfaces } from "node:os";
+import { seedHome } from "./defaults";
+import { homedir, networkInterfaces, platform } from "node:os";
 
+/** True inside a `bun build --compile` binary (the engine bundled in Crew.app). */
+export const COMPILED = import.meta.dir.startsWith("/$bunfs") || /[\\/]~BUN[\\/]/.test(import.meta.dir);
 export const ENGINE_DIR = resolve(import.meta.dir, "..");
 export const ROOT_DIR = resolve(ENGINE_DIR, "..");
-export const ENV_PATH = join(ENGINE_DIR, ".env");
+/**
+ * One folder for agents, memory, data and .env. Set by Crew.app (CREW_HOME); the bundled binary
+ * defaults to ~/Library/Application Support/Crew. Empty when running from the repo.
+ */
+export const CREW_HOME =
+  process.env.CREW_HOME || (COMPILED ? join(homedir(), platform() === "darwin" ? "Library/Application Support/Crew" : ".crew") : "");
+export const ENV_PATH = CREW_HOME ? join(CREW_HOME, ".env") : join(ENGINE_DIR, ".env");
 export const VERSION = "1.0.0";
 
 export interface Config {
@@ -82,16 +91,18 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   const env = (k: string): string | undefined => process.env[k] ?? file[k];
   const demo = bool(env("CREW_DEMO"));
   const claudeBin = demo
-    ? ["bun", join(ENGINE_DIR, "scripts", "mock-claude.ts")]
+    ? COMPILED
+      ? [process.execPath, "mock-claude"]
+      : ["bun", join(ENGINE_DIR, "scripts", "mock-claude.ts")]
     : (env("CREW_CLAUDE_BIN") || "claude").split(/\s+/).filter(Boolean);
   const cfg: Config = {
     hostSpec: env("CREW_HOST") || "127.0.0.1",
     port: Number(env("CREW_PORT") || 4747),
     token: env("CREW_TOKEN") || "",
     oauthToken: env("CLAUDE_CODE_OAUTH_TOKEN") || "",
-    agentsDir: resolve(env("CREW_AGENTS_DIR") || join(ROOT_DIR, "agents")),
-    memoryDir: resolve(env("CREW_MEMORY_DIR") || join(ROOT_DIR, "memory")),
-    dataDir: resolve(env("CREW_DATA_DIR") || join(ENGINE_DIR, "data")),
+    agentsDir: resolve(env("CREW_AGENTS_DIR") || join(CREW_HOME || ROOT_DIR, "agents")),
+    memoryDir: resolve(env("CREW_MEMORY_DIR") || join(CREW_HOME || ROOT_DIR, "memory")),
+    dataDir: resolve(env("CREW_DATA_DIR") || join(CREW_HOME || ENGINE_DIR, "data")),
     claudeBin,
     claudeTimeoutMs: Number(env("CREW_CLAUDE_TIMEOUT_MS") || 180_000),
     maxConcurrentCalls: Number(env("CREW_MAX_CONCURRENT") || 3),
@@ -109,6 +120,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
   for (const dir of [cfg.dataDir, join(cfg.dataDir, "attachments"), join(cfg.dataDir, "sandbox"), cfg.memoryDir, join(cfg.memoryDir, "notes")]) {
     mkdirSync(dir, { recursive: true });
   }
+  if (CREW_HOME && !("agentsDir" in overrides)) seedHome(cfg.agentsDir, cfg.memoryDir);
   return cfg;
 }
 

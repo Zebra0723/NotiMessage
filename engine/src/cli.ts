@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync, chmodSync, openSync } from "node:fs";
 import { homedir, platform } from "node:os";
 import { join } from "node:path";
-import { ENGINE_DIR, ENV_PATH, VERSION, loadConfig, resolveBindHost, writeEnvKeys } from "./config";
+import { COMPILED, CREW_HOME, ENGINE_DIR, ENV_PATH, VERSION, loadConfig, resolveBindHost, writeEnvKeys } from "./config";
 import { Store } from "./db";
 import { makeRegistry } from "./index";
 import { AGENT_ID_RE, defaultAgent, serializeAgent } from "./agents";
@@ -51,7 +51,8 @@ function startDetached(): void {
   const cfg = loadConfig();
   const log = join(cfg.dataDir, "engine.log");
   const fd = openSync(log, "a");
-  const p = Bun.spawn(["bun", "run", join(ENGINE_DIR, "src", "index.ts")], { cwd: ENGINE_DIR, stdout: fd, stderr: fd, stdin: "ignore" });
+  const cmd = COMPILED ? [process.execPath, "start"] : ["bun", "run", join(ENGINE_DIR, "src", "index.ts")];
+  const p = Bun.spawn(cmd, { cwd: CREW_HOME || ENGINE_DIR, stdout: fd, stderr: fd, stdin: "ignore" });
   p.unref();
   console.log(`Started the engine in the background (pid ${p.pid}). Logs: ${log}`);
 }
@@ -301,6 +302,10 @@ async function main(argv: string[]): Promise<void> {
       break;
     case "install-service":
       installService();
+      break;
+    case "mock-claude":
+      // Demo mode inside the bundled binary: this same file plays a fake `claude`.
+      await import("../scripts/mock-claude");
       break;
     case "version":
     case "--version":

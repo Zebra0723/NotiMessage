@@ -4,10 +4,11 @@ import { join } from "node:path";
 import { ACTIONS, PROVIDERS, agentReadiness } from "./actions";
 import { AgentRegistry } from "./agents";
 import { makeClaudeRunner, type ClaudeRunner } from "./claude";
-import { loadConfig, resolveBindHost, writeEnvKeys, type Config } from "./config";
+import { ENV_PATH, loadConfig, resolveBindHost, writeEnvKeys, type Config } from "./config";
 import { Crew } from "./crew";
 import { Store } from "./db";
 import { startServer, type CrewServer } from "./server";
+import { setMothDemoFallback } from "./tools/moth";
 import type { ServerEvent } from "./types";
 
 export function makeRegistry(cfg: Config): AgentRegistry {
@@ -65,8 +66,9 @@ export function main(): void {
     const token = Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
     writeEnvKeys({ CREW_TOKEN: token });
     cfg.token = token;
-    console.log(`Generated an app token and saved it to engine/.env (see it any time with: crew token)`);
+    console.log(`Generated an app token and saved it to ${ENV_PATH} (see it any time with: crew token)`);
   }
+  setMothDemoFallback(cfg.demo);
   if (!cfg.oauthToken && !cfg.demo) {
     console.log("! No CLAUDE_CODE_OAUTH_TOKEN yet. Run `crew login` (agents will report they're down until then).");
   }
@@ -87,6 +89,17 @@ export function main(): void {
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
+  // Started by Crew.app: stop when the app goes away, even if it crashed.
+  const parent = Number(process.env.CREW_PARENT_PID || 0);
+  if (parent > 1) {
+    setInterval(() => {
+      try {
+        process.kill(parent, 0);
+      } catch {
+        shutdown();
+      }
+    }, 3000);
+  }
 }
 
 if (import.meta.main) main();

@@ -89,4 +89,4 @@ const out = [
     modelUsage: { [full]: { inputTokens: inTok, outputTokens: outTok } },
   },
 ];
-process.stdout.write(out.map((o) => JSON.stringify(o)).join("\n") + "\n");
+await Bun.write(Bun.stdout, out.map((o) => JSON.stringify(o)).join("\n") + "\n");

@@ -41,8 +41,12 @@ final class CrewStore {
     var drafts: [String: String] = [:]
     var appIsActive = true
 
+    /// The engine bundled in Crew.app (used unless Settings points at a server).
+    let engine = LocalEngine()
+
     private let socket = LiveSocket()
     private var loading: Set<String> = []
+    private var started = false
 
     init(prefs: Preferences) {
         self.prefs = prefs
@@ -88,15 +92,42 @@ final class CrewStore {
 
     // MARK: connection
 
+    /// Called once when the window first appears.
+    func startUp() async {
+        guard !started else { return }
+        started = true
+        if prefs.useBuiltInEngine {
+            connection = .connecting
+            await engine.start(prefs: prefs)
+        }
+        connect()
+    }
+
+    /// After switching engines or connecting Claude: (re)start the built-in engine if used, then reconnect.
+    func restartEngine() async {
+        socket.disconnect()
+        if prefs.useBuiltInEngine {
+            connection = .connecting
+            await engine.restart(prefs: prefs)
+        } else if engine.state != .stopped {
+            await engine.stop()
+        }
+        connect()
+    }
+
     func connect() {
         socket.disconnect()
         messages = [:]
+        if prefs.useBuiltInEngine, case .failed(let why) = engine.state {
+            connection = .failed(why)
+            return
+        }
         guard let base = prefs.baseURL else {
-            connection = .failed("Set the engine URL in Settings › Server.")
+            connection = .failed("Set your server's address in Settings › General.")
             return
         }
         guard !prefs.token.isEmpty else {
-            connection = .failed("Paste the engine token in Settings › Server (run `crew token`).")
+            connection = .failed("Paste your server's token in Settings › General (run `crew token` on the server).")
             return
         }
         socket.connect(baseURL: base, token: prefs.token)

@@ -1,3 +1,4 @@
+import AppKit
 import Charts
 import SwiftUI
 
@@ -15,70 +16,175 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - General (server)
+// MARK: - General (engine + Claude)
 
 struct GeneralSettings: View {
     @Environment(CrewStore.self) private var store
     @State private var url = ""
     @State private var token = ""
+    @State private var claudeToken = ""
     @State private var testing = false
     @State private var testResult: (ok: Bool, text: String)?
+    @State private var claudeMessage: (ok: Bool, text: String)?
 
     var body: some View {
         @Bindable var prefs = store.prefs
         Form {
             Section {
-                TextField("Engine URL", text: $url, prompt: Text("http://127.0.0.1:4747"))
-                SecureField("Token", text: $token, prompt: Text("Run `crew token` on the engine machine"))
-                HStack {
-                    if let r = testResult {
-                        Label(r.text, systemImage: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle(r.ok ? Color(nsColor: .systemGreen) : Color(nsColor: .systemRed))
-                            .lineLimit(2)
-                    } else {
-                        Text(store.connection.label).foregroundStyle(.secondary)
+                Picker("Engine", selection: Binding(
+                    get: { prefs.useBuiltInEngine },
+                    set: { on in
+                        prefs.useBuiltInEngine = on
+                        Task { await store.restartEngine() }
                     }
-                    Spacer()
-                    Button("Test") { Task { await test() } }
-                        .disabled(testing)
-                    Button("Save & Connect") { saveAndConnect() }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(url == prefs.serverURL && token == prefs.token && store.connection == .connected)
+                )) {
+                    Text("Built into Crew (this Mac)").tag(true)
+                    Text("On my server").tag(false)
+                }
+                .pickerStyle(.radioGroup)
+
+                if prefs.useBuiltInEngine {
+                    LabeledContent("Status") { engineStatus }
+                    HStack {
+                        Button("Restart Engine") { Task { await store.restartEngine() } }
+                        Button("Open Log") { NSWorkspace.shared.open(LocalEngine.logURL) }
+                        Button("Show Data in Finder") { NSWorkspace.shared.activateFileViewerSelecting([SecretsFile.home]) }
+                    }
+                } else {
+                    TextField("Server URL", text: $url, prompt: Text("http://100.x.y.z:4747"))
+                    SecureField("Token", text: $token, prompt: Text("Run `crew token` on the server"))
+                    HStack {
+                        if let r = testResult {
+                            Label(r.text, systemImage: r.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                                .foregroundStyle(r.ok ? Color(nsColor: .systemGreen) : Color(nsColor: .systemRed))
+                                .lineLimit(2)
+                        } else {
+                            Text(store.connection.label).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Button("Test") { Task { await test() } }
+                            .disabled(testing)
+                        Button("Save & Connect") { saveAndConnect() }
+                            .keyboardShortcut(.defaultAction)
+                    }
                 }
             } header: {
                 Text("Engine")
             } footer: {
-                Text("Local: http://127.0.0.1:4747. On your server: its Tailscale address, e.g. http://100.x.y.z:4747. The token is kept in your Keychain.")
+                Text(prefs.useBuiltInEngine
+                     ? "Crew runs its engine in the background while the app is open. Agents, memory and chats are kept in ~/Library/Application Support/Crew."
+                     : "Use your server's Tailscale address. The engine there only listens on Tailscale, and the token is checked on every request.")
                     .foregroundStyle(.secondary)
             }
 
+            if prefs.useBuiltInEngine { claudeSection }
+
             Section("App") {
                 Toggle("Show Crew in the menu bar", isOn: $prefs.showMenuBarExtra)
-                if store.demo {
-                    Label("The engine is in demo mode: agents give canned replies and no Claude usage is spent.", systemImage: "theatermasks")
-                        .foregroundStyle(.secondary)
-                }
+                LabeledContent("Version", value: Bundle.main.version)
             }
         }
         .formStyle(.grouped)
         .onAppear {
             url = prefs.serverURL
-            token = prefs.token
+            token = prefs.remoteToken
+        }
+        .task { if !store.engine.claudeSearchDone { await store.engine.findClaude() } }
+    }
+
+    @ViewBuilder private var engineStatus: some View {
+        switch store.engine.state {
+        case .running:
+            Label(store.demo ? "Running · demo mode" : "Running · using your Claude subscription", systemImage: "circle.fill")
+                .foregroundStyle(Color(nsColor: store.demo ? .systemOrange : .systemGreen))
+        case .starting:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Starting…")
+            }
+        case .stopped:
+            Text("Stopped").foregroundStyle(.secondary)
+        case .failed(let why):
+            Text(why).foregroundStyle(Color(nsColor: .systemRed)).lineLimit(4)
+        }
+    }
+
+    @ViewBuilder private var claudeSection: some View {
+        let prefs = store.prefs
+        Section {
+            if prefs.claudeToken.isEmpty {
+                Text("Agents are in demo mode: they give canned replies and use nothing. Connect your Claude subscription to make them real.")
+                    .foregroundStyle(.secondary)
+                if store.engine.claudeSearchDone && store.engine.claudePath == nil {
+                    Label("Claude Code isn't installed on this Mac yet. Install it first, then come back.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                    Link("How to install Claude Code", destination: URL(string: "https://code.claude.com/docs")!)
+                }
+                LabeledContent("1. Get a token") {
+                    Button("Open Terminal and Sign In…") { store.engine.openTokenTerminal() }
+                        .disabled(store.engine.claudePath == nil && store.engine.claudeSearchDone)
+                }
+                LabeledContent("2. Paste it here") {
+                    HStack {
+                        SecureField("sk-ant-oat…", text: $claudeToken)
+                            .frame(maxWidth: 260)
+                        Button("Connect") { connectClaude() }
+                            .disabled(claudeToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            } else {
+                Label("Connected to your Claude subscription", systemImage: "checkmark.seal.fill")
+                    .foregroundStyle(Color(nsColor: .systemGreen))
+                if let path = store.engine.claudePath {
+                    LabeledContent("Claude Code", value: path)
+                } else if store.engine.claudeSearchDone {
+                    Label("Claude Code isn't installed, so agents will show as down.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color(nsColor: .systemOrange))
+                }
+                Button("Disconnect (back to demo mode)", role: .destructive) {
+                    store.prefs.claudeToken = ""
+                    claudeMessage = (true, "Disconnected. Agents are back in demo mode.")
+                    Task { await store.restartEngine() }
+                }
+            }
+            if let m = claudeMessage {
+                Label(m.text, systemImage: m.ok ? "checkmark.circle" : "xmark.octagon")
+                    .foregroundStyle(m.ok ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: .systemRed)))
+            }
+        } header: {
+            Text("Claude")
+        } footer: {
+            Text("The token is saved in ~/Library/Application Support/Crew/.env (only you can read it) and is only sent to Claude.")
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func connectClaude() {
+        let t = claudeToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Preferences.looksLikeClaudeToken(t) else {
+            claudeMessage = (false, "That doesn't look like a Claude token. It starts with sk-ant-oat and is one long line.")
+            return
+        }
+        store.prefs.claudeToken = t
+        claudeToken = ""
+        claudeMessage = (true, "Connected. Restarting the engine…")
+        Task {
+            await store.restartEngine()
+            claudeMessage = (true, "Connected. Agents now use your Claude subscription.")
         }
     }
 
     private func saveAndConnect() {
         store.prefs.serverURL = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        store.prefs.token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        store.prefs.remoteToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         testResult = nil
-        store.connect()
+        Task { await store.restartEngine() }
     }
 
     private func test() async {
         testing = true
         defer { testing = false }
-        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let base = URL(string: trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed), base.host != nil else {
+        guard let base = Preferences.parseURL(url) else {
             testResult = (false, "That URL doesn't look right.")
             return
         }

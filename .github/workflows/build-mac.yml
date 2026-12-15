@@ -40,12 +40,14 @@ jobs:
 
       - name: Build Crew.app
         run: |
-          set -o pipefail
           xcodebuild -project mac/Crew.xcodeproj -target Crew -configuration Release \
             SYMROOT="$PWD/mac/build" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
-            build 2>&1 | tee build.log | grep -E "error:|warning: .*(deprecated|unavailable)|BUILD (SUCCEEDED|FAILED)" || true
-          test -d mac/build/Release/Crew.app
+            build > build.log 2>&1 || true
+          grep -E "\.swift:[0-9]+:[0-9]+: (error|warning):" build.log | sed "s#$GITHUB_WORKSPACE/##" | sort -u || true
+          grep -E "BUILD (SUCCEEDED|FAILED)" build.log || tail -30 build.log
+          grep -q "BUILD SUCCEEDED" build.log
+          test -x mac/build/Release/Crew.app/Contents/Resources/crew-engine
 
       - name: Report compile errors
         if: failure()

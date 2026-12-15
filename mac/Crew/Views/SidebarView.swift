@@ -191,7 +191,7 @@ struct SidebarView: View {
                 Circle()
                     .fill(store.connection == .connected ? Color(nsColor: .systemGreen) : Color(nsColor: .systemOrange))
                     .frame(width: 7, height: 7)
-                Text(store.connection == .connected ? "Demo engine (no Claude calls)" : store.connection.label)
+                Text(store.connection == .connected ? "Demo mode · connect Claude in Settings" : store.connection.label)
                     .lineLimit(2)
                 Spacer()
             }

@@ -10,7 +10,7 @@ struct CrewApp: App {
         Window("Crew", id: "main") {
             ContentView()
                 .environment(store)
-                .task { if store.connection == .disconnected { store.connect() } }
+                .task { await store.startUp() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     store.appIsActive = true
                     if let id = store.selectedChatId { store.markRead(id) }

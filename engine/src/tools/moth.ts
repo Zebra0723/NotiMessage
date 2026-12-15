@@ -1,9 +1,7 @@
 // Moth's tooling: read overnight Claude Code tmux sessions over SSH (Tailscale),
 // filter errors / shipped / stalled IN CODE, and hand Claude a small digest.
 // Killing, restarting or typing into sessions only happens from an approved card.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ENGINE_DIR } from "../config";
+import demoCapture from "../../scripts/fixtures/tmux-capture.txt" with { type: "text" };
 import { redactSecrets } from "../rules";
 import type { AgentConfig } from "../types";
 
@@ -16,10 +14,16 @@ export interface MothSettings {
   stallMinutes: number;
 }
 
+let demoFallback = false;
+/** In demo mode, a Moth with no server set reads the built-in sample capture instead of being down. */
+export function setMothDemoFallback(on: boolean): void {
+  demoFallback = on;
+}
+
 export function mothSettings(agent: AgentConfig): MothSettings {
   const s = agent.settings;
   return {
-    sshHost: String(s.sshHost ?? "").trim(),
+    sshHost: String(s.sshHost ?? "").trim() || (demoFallback ? "demo" : ""),
     sshUser: String(s.sshUser ?? "").trim(),
     sshPort: Number(s.sshPort || 22),
     sshKey: String(s.sshKey ?? "").trim(),
@@ -198,7 +202,7 @@ export async function fetchDigest(agent: AgentConfig): Promise<DigestResult> {
   let raw: string;
   if (s.sshHost === "demo") {
     const now = Math.floor(Date.now() / 1000);
-    raw = readFileSync(join(ENGINE_DIR, "scripts", "fixtures", "tmux-capture.txt"), "utf8").replace(
+    raw = demoCapture.replace(
       /@@NOW(?:-(\d+))?@@/g,
       (_m, mins?: string) => String(now - Number(mins ?? 0) * 60),
     );
@@ -218,7 +222,7 @@ export async function fetchDigest(agent: AgentConfig): Promise<DigestResult> {
 export async function listSessionNames(agent: AgentConfig): Promise<string[]> {
   const s = mothSettings(agent);
   if (s.sshHost === "demo") {
-    return parseCapture(readFileSync(join(ENGINE_DIR, "scripts", "fixtures", "tmux-capture.txt"), "utf8"), 90).sessions.map((x) => x.name);
+    return parseCapture(demoCapture, 90).sessions.map((x) => x.name);
   }
   const r = await runRemote(s, `tmux list-sessions -F '#{session_name}' 2>/dev/null; true`);
   return r.stdout.split("\n").map((x) => x.trim()).filter(Boolean);

@@ -2,7 +2,7 @@
 
 A native macOS group chat with your own crew of Claude agents, and the small engine that runs them.
 
-- **`mac/`**: the Crew app (SwiftUI, macOS 26+, Apple silicon). Sidebar of group chats and DMs, bubbles, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
+- **`mac/`**: the Crew app (SwiftUI, macOS 15+, Apple silicon). Sidebar of group chats and DMs, bubbles, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
 - **`engine/`**: TypeScript on Bun. WebSocket and REST, SQLite, one `claude -p` per request.
 - **`agents/`**: one Markdown file per agent. Add a file to add an agent.
 - **`memory/`**: `me.md` (about you, read by every agent) and `notes/<agent>.md` (each agent's own notes).
@@ -17,68 +17,27 @@ The crew you start with:
 
 ---
 
-## 1. Try it in demo mode (2 minutes, no Claude usage)
+## Install or update on your Mac
 
-Demo mode uses a fake `claude` and a fake tmux capture, so you can click around without spending anything. Every path below starts with `~/AIFriend`, so the commands work from any folder.
-
-Download the code to your Mac:
+Paste this into Terminal. It quits Crew if it's open, downloads the newest build, puts it in Applications and opens it. Your chats, agents and settings are kept.
 
 ```bash
-git clone https://github.com/Zebra0723/AIFriend.git ~/AIFriend
+bash <(curl -fsSL https://raw.githubusercontent.com/Zebra0723/AIFriend/HEAD/scripts/install-mac.sh)
 ```
 
-Install Bun (skip if `bun --version` already works), then open a new Terminal window so it's on your PATH:
+That's it: no Xcode, no Terminal windows to keep open. The engine is built into the app and runs while Crew is open. Everything it stores (agents, memory, chats, photos, tokens) lives in `~/Library/Application Support/Crew`.
 
-```bash
-curl -fsSL https://bun.sh/install | bash
-```
+To install by hand instead, download `Crew-mac.zip` from the [`latest` release](https://github.com/Zebra0723/AIFriend/releases/tag/latest), unzip it, drag **Crew** into Applications, then run `xattr -cr /Applications/Crew.app` once.
 
-Start the engine. Leave this window open: it's the engine running.
+Every push builds a new version with GitHub Actions (`.github/workflows/build-mac.yml`). Settings › General shows which version you have. Crew needs an Apple silicon Mac (M1 or later) on macOS 15 or newer.
 
-```bash
-cd ~/AIFriend/engine && bun install && bun run dev
-```
+## Connect your Claude subscription
 
-The first start writes `~/AIFriend/engine/.env` with a fresh `CREW_TOKEN`. In a **second** Terminal window, show it with:
+Crew starts in **demo mode**: agents give canned replies and use nothing, so you can try everything first. To make them real:
 
-```bash
-~/AIFriend/engine/bin/crew token
-```
-
-Then build the app (section 3), and in **Crew › Settings › General** set the URL to `http://127.0.0.1:4747` and paste the token.
-
-## 2. Run it for real
-
-You need the [Claude Code CLI](https://code.claude.com/docs) on the engine machine (`claude --version` should work). Stop the demo engine first (Ctrl-C in its window).
-
-```bash
-~/AIFriend/engine/bin/crew login
-```
-
-This runs `claude setup-token` (sign in with your Claude subscription in the browser), saves the token as `CLAUDE_CODE_OAUTH_TOKEN` in `engine/.env` (mode 600, gitignored), and restarts the engine.
-
-```bash
-~/AIFriend/engine/bin/crew start
-```
-
-```bash
-~/AIFriend/engine/bin/crew doctor
-```
-
-`doctor` checks the claude CLI, both tokens, every agent file, Moth's SSH, and what address the engine is bound to.
-
-Tip: `mkdir -p ~/.local/bin && ln -s ~/AIFriend/engine/bin/crew ~/.local/bin/crew` puts `crew` on your PATH (if `~/.local/bin` is on it).
-
-## 3. Build the Mac app
-
-1. Open `~/AIFriend/mac/Crew.xcodeproj` in Xcode 26 or later (or run `open ~/AIFriend/mac/Crew.xcodeproj`).
-2. Pick the **Crew** scheme and **My Mac**, then press ⌘R.
-
-Signing is already set to **Sign to Run Locally** (ad-hoc), so you don't need a developer account or team. Notes:
-
-- macOS asks to allow notifications on first launch. Say yes to get banners and per-agent chimes.
-- After a rebuild, macOS may ask Crew to use the token saved in your Keychain. Choose **Always Allow**.
-- Chimes are written to `~/Library/Sounds/Crew-<agent>.caf`, because that's where macOS looks for custom notification sounds.
+1. Install [Claude Code](https://code.claude.com/docs) if `claude --version` doesn't work in Terminal yet.
+2. In Crew, open **Settings › General › Claude** and click **Open Terminal and Sign In…**. This runs `claude setup-token`; sign in with your Claude subscription in the browser.
+3. Copy the token it prints (it starts with `sk-ant-oat`), paste it into Settings, and click **Connect**. The engine restarts and agents use your subscription.
 
 ### Shortcuts
 
@@ -96,12 +55,12 @@ Signing is already set to **Sign to Run Locally** (ad-hoc), so you don't need a 
 
 Drag photos onto a chat to attach them (Gremlin can see them). Hover over a bubble to react or reply; right-click for more.
 
-## 4. Move the engine to your Linux server (Tailscale only)
+## Move the engine to your Linux server (Tailscale only)
 
 On the server:
 
 ```bash
-git clone <this repo> crew && cd crew/engine && bun install
+git clone https://github.com/Zebra0723/AIFriend.git ~/AIFriend && cd ~/AIFriend/engine && bun install
 ```
 
 Set `CREW_HOST=tailscale` in `engine/.env`. The engine then binds **only** to the server's Tailscale address (100.x.y.z). Public addresses are refused unless you set `CREW_ALLOW_PUBLIC=1`.
@@ -122,15 +81,15 @@ systemctl --user daemon-reload && systemctl --user enable --now crew
 loginctl enable-linger $USER
 ```
 
-In the app, set the URL to `http://<server's Tailscale name or 100.x address>:4747` and paste the server's `crew token`. Traffic stays inside your tailnet (WireGuard-encrypted) and every request carries the token.
+In Crew, open **Settings › General**, choose **On my server**, set the URL to `http://<server's Tailscale name or 100.x address>:4747` and paste the server's `crew token`. Traffic stays inside your tailnet (WireGuard-encrypted) and every request carries the token.
 
-On a Mac, `crew install-service` writes a launchd agent instead.
+On a Mac, `crew install-service` writes a launchd agent instead. Agents you edited in the app live in `~/Library/Application Support/Crew/agents`; copy them to the server's `agents/` folder to keep them.
 
 ---
 
 ## Agents
 
-Each agent is `agents/<id>.md`: YAML settings, then the persona in plain prose. Edit the file, or use **Settings › Agents** in the app, which rewrites the file. The engine reloads changes on its own.
+Each agent is `agents/<id>.md`: YAML settings, then the persona in plain prose. Edit the file, or use **Settings › Agents** in the app, which rewrites the file. With the built-in engine, the files are in `~/Library/Application Support/Crew/agents`. The engine reloads changes on its own.
 
 ```yaml
 ---
@@ -189,6 +148,7 @@ Moth needs your server's SSH details. Set them in **Settings › Agents › Moth
 
 ## Security
 
+- Tokens (the app's engine token and your Claude token) are kept in `~/Library/Application Support/Crew/.env` with permissions 600, the file the built-in engine reads. Crew is ad-hoc signed, so the Keychain would ask for your password after every update.
 - **Never paste secrets into chat.** The composer warns you if text looks like a key, and the engine redacts common key formats before storing or sending anything to Claude.
 - **Web content and tool output are untrusted data.** Tmux captures and the parts list are wrapped in `<untrusted>` tags in the prompt, and every agent's system prompt says that anything from tools, the web, files or servers is data, never instructions.
 - **Per-agent tool allowlists.** Only read-only tools are allowed, and each agent runs in its own empty sandbox directory.
@@ -197,6 +157,26 @@ Moth needs your server's SSH details. Set them in **Settings › Agents › Moth
 - The engine refuses to bind to a public address. The token is compared in constant time.
 
 ## Development
+
+Run the engine from the repo (needs [Bun](https://bun.sh)). Demo mode uses a fake `claude`:
+
+```bash
+cd ~/AIFriend/engine && bun install && bun run dev
+```
+
+```bash
+~/AIFriend/engine/bin/crew token
+```
+
+To use it from the app, choose **On my server** in Settings › General with `http://127.0.0.1:4747` and that token. Choosing that stops Crew's built-in engine, which uses the same port. Start the repo engine after switching.
+
+To build the app yourself, open `mac/Crew.xcodeproj` in Xcode and press ⌘R (signing is "Sign to Run Locally"). A local build has no built-in engine unless you first run:
+
+```bash
+cd ~/AIFriend/engine && bun build --compile --target=bun-darwin-arm64 ./src/cli.ts --outfile ../mac/Crew/Engine/crew-engine
+```
+
+Tests:
 
 ```bash
 cd engine && bun test
@@ -229,7 +209,7 @@ engine/src/
 mac/Crew/
   CrewApp.swift          scenes, menus, menu bar extra
   Models/                API models, CrewStore (all app state)
-  Services/              REST, WebSocket, Keychain, notifications, chime synth
+  Services/              REST, WebSocket, built-in engine, tokens, notifications, chime synth
   Views/                 sidebar, chat, bubbles, composer, sheets
   Settings/              General, Agents, Notifications, Memory, Usage
 ```
