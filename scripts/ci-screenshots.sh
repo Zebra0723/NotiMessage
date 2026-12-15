@@ -121,11 +121,15 @@ say "$LAB" "and the thumb?" >/dev/null; sleep 3
 echo "Flex Hand Lab (members: $(api GET /chats | jq -r --arg id "$LAB" '.[] | select(.id == $id) | .members | join(", ")'); talking to: $(api GET /chats | jq -r --arg id "$LAB" '.[] | select(.id == $id) | .focus | join(", ")')):"
 api GET "/chats/$LAB/messages?limit=20" | jq -r '.[] | "  \(.sender) [\(.kind)] \(.text[0:110])"'
 quit_app
-launch
+GROUP_LOG="$(cd "$OUT" && pwd)/debug-group.log"
+launch -DebugLog "$GROUP_LOG"
+screencapture -x "$OUT/crew-group-before.png" && echo "captured group before the details panel"
 osascript -e 'tell application "NotiMessage" to activate' -e 'delay 0.4' \
   -e 'tell application "System Events" to keystroke "i" using command down' >/dev/null 2>&1 || echo "(couldn't press ⌘I here)"
 sleep 2
 screencapture -x "$OUT/crew-group.png" && echo "captured group"
+echo "app trace while the details panel opened:"
+grep -E "width|end visible" "$GROUP_LOG" 2>/dev/null | tail -12 | sed 's/^/  /'
 
 # Dark mode: a DM with Comet, made the most recent chat so it opens on relaunch.
 DM="$(api POST /chats '{"kind":"dm","members":["comet"]}' | jq -r .id)"

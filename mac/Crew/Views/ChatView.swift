@@ -62,6 +62,7 @@ struct ChatView: View {
     /// Whether the end of the transcript is on screen. Replies and typing dots bring the transcript
     /// along only while you're reading the newest messages, never after you've scrolled up to read.
     @State private var endVisible = true
+    @State private var pin = ResizePin()
 
     private var messages: [Message] { store.messages[chat.id] ?? [] }
     private var typingAgents: [Agent] {
@@ -70,6 +71,27 @@ struct ChatView: View {
 
     /// Reading the newest messages: the end of the transcript is on screen, or you've never scrolled.
     private var following: Bool { endVisible || !position.isPositionedByUser }
+
+    /// The transcript changed width (the details panel opened or closed, or the window was resized), so
+    /// bubbles re-wrap and it gets taller or shorter. If you were reading the newest messages, keep them
+    /// in view through the whole resize, instead of letting the last bubble slide under the compose field.
+    private func widthChanged(to width: CGFloat, _ proxy: ScrollViewProxy) {
+        defer { pin.width = width }
+        guard pin.width > 0, abs(width - pin.width) >= 1 else { return }
+        // The re-wrap can push the end off screen a moment before this runs, so "just now" counts.
+        let wasFollowing = following || Date.now.timeIntervalSince(pin.endLeftAt) < 0.25
+        guard pin.task != nil || wasFollowing else { return }
+        DebugLog.write("width \(Int(pin.width)) -> \(Int(width)), keeping the end in view")
+        pin.task?.cancel()
+        proxy.scrollTo(ChatSpace.bottom, anchor: .bottom)
+        pin.task = Task { @MainActor in
+            // Once more after the last width change, when every row has its final height.
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            proxy.scrollTo(ChatSpace.bottom, anchor: .bottom)
+            pin.task = nil
+        }
+    }
 
     /// Brings the end of the transcript into view, after the row that just went in has its size.
     private func follow(_ proxy: ScrollViewProxy) {
@@ -136,6 +158,7 @@ struct ChatView: View {
                     Color.clear.frame(height: 1).id(ChatSpace.bottom)
                         .onScrollVisibilityChange(threshold: 0.01) { visible in
                             DebugLog.write("end visible \(visible)")
+                            if endVisible && !visible { pin.endLeftAt = .now }
                             endVisible = visible
                         }
                 }
@@ -147,6 +170,7 @@ struct ChatView: View {
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width.rounded() } action: { widthChanged(to: $0, proxy) }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .background(Color.transcript)
             .overlay {
@@ -357,4 +381,13 @@ struct ChatHeader: View {
         .padding(.top, 2)
         .padding(.bottom, 8)
     }
+}
+
+/// Bookkeeping for keeping the newest messages in view while the transcript changes width. A class, so
+/// updating it during a resize doesn't redraw the transcript.
+@MainActor
+private final class ResizePin {
+    var width: CGFloat = 0
+    var endLeftAt = Date.distantPast
+    var task: Task<Void, Never>?
 }
