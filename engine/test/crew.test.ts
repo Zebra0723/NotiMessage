@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { systemPrompt } from "../src/context";
 import type { ChatDTO, MessageDTO } from "../src/types";
 import { testEngine, type TestEngine } from "./helpers";
 
@@ -246,11 +247,90 @@ describe("chat features", () => {
     await e.crew.idle();
   });
 
-  test("mentioning someone outside a group adds them", async () => {
-    const small = (await api<ChatDTO>("POST", "/chats", { kind: "group", title: "Bench", members: ["gremlin"] })).data;
-    const after = await say(small, "@comet hey");
-    expect(after[0]!.text).toBe("Comet joined the chat.");
-    expect(after[1]!.sender).toBe("comet");
+  test("rule 8: mentioning someone outside a group doesn't bring them in", async () => {
+    const duo = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["gremlin", "moth"] })).data;
+    const before = e.crew.store.usageSummary(0).reduce((n, u) => n + u.requests, 0);
+    const after = await say(duo, "@comet hey");
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ sender: "system", kind: "system" });
+    expect(after[0]!.text).toBe("Comet isn't in this group, so that message didn't reach Comet. You can add Comet in the group's details (ⓘ).");
+    expect(e.crew.store.getChat(duo.id)!.members).toEqual(["gremlin", "moth"]);
+    expect(e.crew.store.usageSummary(0).reduce((n, u) => n + u.requests, 0)).toBe(before);
+  });
+  test("rule 8: an unknown @name in a group without Comet is a system line, not Comet", async () => {
+    const duo = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["gremlin", "moth"] })).data;
+    const after = await say(duo, "@bob you there?");
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ sender: "system", kind: "system", text: "There's no one called @bob. In this group: @gremlin, @moth, @all." });
+  });
+  test("rule 7 in a group without Comet: the down report is a system line", async () => {
+    const duo = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["gremlin", "moth"] })).data;
+    const after = await say(duo, "@gremlin crash please");
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ sender: "system", kind: "error" });
+    expect(after[0]!.text).toMatch(/Gremlin is down right now: mock: simulated crash/);
+    await say(duo, "@gremlin hello"); // back up
+  });
+  test("rule 8: Comet can't hand off to someone outside the chat", async () => {
+    const pair = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["comet", "gremlin"] })).data;
+    const after = await say(pair, "@comet what happened overnight?");
+    expect(after.map((m) => m.sender)).toEqual(["comet", "system"]);
+    expect(after[1]!.text).toBe("Comet wanted to pass this to Moth, but Moth isn't in this group. Add them in the group's details (ⓘ) if you want them in on it.");
+    expect(e.crew.store.getChat(pair.id)!.members).toEqual(["comet", "gremlin"]);
+    // …and Comet is told up front who it can hand off to here.
+    const sys = systemPrompt(e.crew.agents.get("comet")!.config, e.crew.agents, "me", e.crew.store.getChat(pair.id)!);
+    const inChat = sys.slice(sys.indexOf("In this chat:"), sys.indexOf("Not in this chat"));
+    expect(inChat).toContain("@gremlin");
+    expect(inChat).not.toContain("@moth");
+    expect(sys.slice(sys.indexOf("Not in this chat"))).toContain("@moth");
+  });
+  test("@all calls everyone in the group, and only them", async () => {
+    const duo = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["gremlin", "moth"] })).data;
+    const { data: mine } = await api<MessageDTO>("POST", `/chats/${duo.id}/messages`, { text: "@all morning!" });
+    expect(mine.mentions).toEqual(["gremlin", "moth"]);
+    await e.crew.idle();
+    const after = (await api<MessageDTO[]>("GET", `/chats/${duo.id}/messages`)).data.filter((m) => m.seq > mine.seq);
+    expect(after.map((m) => m.sender).sort()).toEqual(["gremlin", "moth"]);
+    // @everyone too, and an agent named twice is still asked once
+    const again = await say(duo, "@everyone and @moth, hi");
+    expect(again.map((m) => m.sender).sort()).toEqual(["gremlin", "moth"]);
+  });
+  test("nobody can be called All or Everyone", async () => {
+    expect((await api("POST", "/agents", { name: "All", persona: "x" })).status).toBe(400);
+    const r = await api<{ error: string }>("PATCH", "/agents/moth", { name: "Everyone" });
+    expect(r.status).toBe(400);
+    expect(r.data.error).toContain("@everyone means everyone");
+  });
+  test("a group's name follows its members until I name it; clearing the name goes back", async () => {
+    const g = (await api<ChatDTO>("POST", "/chats", { kind: "group", members: ["gremlin", "moth"] })).data;
+    expect(g.title).toBe("Gremlin, Moth");
+    let c = (await api<ChatDTO>("PATCH", `/chats/${g.id}`, { members: ["gremlin", "moth", "comet"] })).data;
+    expect(c.title).toBe("Gremlin, Moth, Comet");
+    c = (await api<ChatDTO>("PATCH", `/chats/${g.id}`, { title: "  Flex Hand Lab " })).data;
+    expect(c.title).toBe("Flex Hand Lab");
+    c = (await api<ChatDTO>("PATCH", `/chats/${g.id}`, { members: ["gremlin", "comet"] })).data;
+    expect(c.title).toBe("Flex Hand Lab"); // a name I chose stays
+    c = (await api<ChatDTO>("PATCH", `/chats/${g.id}`, { title: "" })).data;
+    expect(c.title).toBe("Gremlin, Comet");
+  });
+  test("a group's photo can be set, fetched and removed (old ones go to the trash)", async () => {
+    const g = (await api<ChatDTO>("POST", "/chats", { kind: "group", title: "Photo", members: ["gremlin"] })).data;
+    expect(g.photo).toBeNull();
+    const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+    const put = (chatId: string, mime = "image/png") =>
+      fetch(`${e.base}/chats/${chatId}/photo`, { method: "PUT", headers: { Authorization: `Bearer ${e.token}`, "Content-Type": mime }, body: png });
+    const set = (await (await put(g.id)).json()) as ChatDTO;
+    expect(set.photo).toMatch(new RegExp(`^${g.id}-[a-z0-9]+\\.png$`));
+    const got = await fetch(`${e.base}/chats/${g.id}/photo`, { headers: { Authorization: `Bearer ${e.token}` } });
+    expect(got.status).toBe(200);
+    expect(new Uint8Array(await got.arrayBuffer())).toEqual(png);
+    expect((await put(g.id, "text/html")).status).toBe(415);
+    const dm = e.crew.store.findDm("gremlin") ?? e.crew.store.getChat(e.crew.createChat({ kind: "dm", members: ["gremlin"] }).id)!;
+    expect((await put(dm.id)).status).toBe(400);
+    const cleared = (await api<ChatDTO>("DELETE", `/chats/${g.id}/photo`)).data;
+    expect(cleared.photo).toBeNull();
+    expect(existsSync(join(e.dir, "data", ".trash", set.photo!))).toBe(true);
+    expect((await fetch(`${e.base}/chats/${g.id}/photo`, { headers: { Authorization: `Bearer ${e.token}` } })).status).toBe(404);
   });
   test("agents can be customised and created from the app API", async () => {
     const p = await api<{ name: string; color: string; emoji: string }>("PATCH", "/agents/gremlin", { name: "Sparky", color: "#ff0000", emoji: "⚡️" });

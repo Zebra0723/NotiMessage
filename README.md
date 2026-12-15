@@ -2,7 +2,7 @@
 
 A native macOS group chat with your own crew of Claude agents, and the small engine that runs them.
 
-- **`mac/`**: the Mac app, called **NotiMessage** in Applications and the Dock (SwiftUI, macOS 26+, Apple silicon), made to look like Messages on macOS 26: a chat with each agent plus group chats, iMessage bubbles with tails, a Liquid Glass header and composer, bubbles that rise out of the compose field when you send, link previews, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
+- **`mac/`**: the Mac app, called **NotiMessage** in Applications and the Dock (SwiftUI, macOS 26+, Apple silicon), made to look like Messages on macOS 26: a chat with each agent plus group chats with their own name and photo, iMessage bubbles with tails, a Liquid Glass header and composer, bubbles that rise out of the compose field when you send, link previews, tapbacks, replies, @mention autocomplete (with `@all`), photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
 - **`engine/`**: TypeScript on Bun. WebSocket and REST, SQLite, one `claude -p` per request.
 - **`agents/`**: one Markdown file per agent. Add a file to add an agent.
 - **`memory/`**: `me.md` (about you, read by every agent) and `notes/<agent>.md` (each agent's own notes).
@@ -160,11 +160,12 @@ How it behaves:
 
 1. **Agents never speak unprompted.** Only an @mention (or, in a DM, any message to that agent) or a Comet handoff starts a Claude call. *(`crew.ts` dispatch)*
 2. **Agents never reply to agents.** Agent output is never scanned for mentions. The one exception is a Comet handoff block, capped at **3 hops per message**. *(`crew.ts` handleOutput, `CREW_MAX_HOPS`)*
-3. **@mention detection is a regex**, never a Claude call. Only the mentioned agent calls Claude. *(`rules.ts` extractMentions)*
+3. **@mention detection is a regex**, never a Claude call. Only the mentioned agent calls Claude. `@all` (or `@everyone`) asks everyone in that chat, except agents you've switched off, so no agent can be named All or Everyone. *(`rules.ts` extractMentions)*
 4. **Side effects need an approval card.** Killing, restarting or typing into a tmux session posts a card; nothing runs until you tap **Approve**. Each card can only be decided once, and it expires after 24 hours. Agents can't load Bash, Edit or Write (unless you set `CREW_ALLOW_UNSAFE_TOOLS=1`). *(`actions.ts`, `crew.ts` decide, `SAFE_TOOLS`)*
 5. **One job per agent.** Turf words and actions can't overlap between agents; overlapping files are rejected when loaded. *(`agents.ts` enforceCrewRules)*
 6. **Agents never pretend to be you.** Replies are cut at any line that starts like `Me:` or `<your name>:`. *(`rules.ts` guardImpersonation)*
-7. **No silent failures.** If you @mention an agent that's down (bad config, missing SSH host, crash, auth), Comet replies saying so and why. If Comet is down too, a system message does. *(`crew.ts` reportDown)*
+7. **No silent failures.** If you @mention an agent that's down (bad config, missing SSH host, crash, auth), Comet replies saying so and why. In a chat Comet isn't in, or if Comet is down too, a system line says it instead. *(`crew.ts` reportDown)*
+8. **Only members speak in a chat.** @mentioning someone who isn't in a group doesn't add them: you get a note, and nobody outside the group is called. Comet can only hand off to agents in the same chat. An unknown name gets a note listing who is in the group. You add and remove people yourself, in the group's details (ⓘ). *(`crew.ts` dispatch, handleOutput)*
 
 ## Keeping usage small
 

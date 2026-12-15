@@ -231,7 +231,7 @@ struct ChatView: View {
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            Text(chat.isDM ? "Say hi. Everything you send here goes to \(title)." : "Agents only reply when you @mention them. Type @ to pick someone.")
+            Text(chat.isDM ? "Say hi. Everything you send here goes to \(title)." : "Agents only reply when you @mention them. Type @ to pick someone, or @all for everyone here.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

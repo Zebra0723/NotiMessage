@@ -181,6 +181,9 @@ struct SidebarView: View {
         if chat.unread > 0 {
             Button("Mark as Read", systemImage: "message") { store.markRead(chat.id) }
         }
+        if !chat.isDM {
+            Button("Change Name and Photo…", systemImage: "pencil") { store.editingGroupId = chat.id }
+        }
         Divider()
         Button("Delete Conversation…", systemImage: "trash", role: .destructive) { confirmDelete = chat }
     }

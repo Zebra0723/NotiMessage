@@ -37,6 +37,8 @@ final class CrewStore {
     var showNewChat = false
     var showQuickSwitcher = false
     var showInspector = false
+    /// The group whose name and photo are being changed (the Change Name and Photo sheet).
+    var editingGroupId: String?
     var searchRequest = 0
     var scrollTarget: String?
     /// Word to highlight in the open chat after picking a search result.
@@ -485,6 +487,37 @@ final class CrewStore {
                 if let i = chats.firstIndex(where: { $0.id == c.id }) { chats[i] = c }
             } catch { lastError = error.localizedDescription }
         }
+    }
+
+    /// Same as updateChat, but waits and throws, for sheets that show the error themselves.
+    func saveChat(_ id: String, _ patch: [String: Any]) async throws {
+        guard let api else { throw APIError(status: 0, message: "Not connected to the engine.") }
+        let c: Chat = try await api.send("PATCH", "/chats/\(id)", json: patch)
+        replaceChat(c)
+    }
+
+    /// A group's own photo, square-cropped like agent photos. Shown at once from the cache.
+    func setGroupPhoto(_ id: String, image: NSImage) async throws {
+        guard let api else { throw APIError(status: 0, message: "Not connected to the engine.") }
+        guard let png = image.squarePNG(side: 512) else { throw APIError(status: 0, message: "Couldn't read that image.") }
+        let c: Chat = try await api.upload("PUT", "/chats/\(id)/photo", data: png, mime: "image/png")
+        if let path = c.photoPath, let img = NSImage(data: png) { ImageCache.shared.insert(img, for: path) }
+        replaceChat(c)
+    }
+
+    func clearGroupPhoto(_ id: String) async throws {
+        guard let api else { throw APIError(status: 0, message: "Not connected to the engine.") }
+        let c: Chat = try await api.send("DELETE", "/chats/\(id)/photo")
+        replaceChat(c)
+    }
+
+    private func replaceChat(_ c: Chat) {
+        if let i = chats.firstIndex(where: { $0.id == c.id }) { chats[i] = c }
+    }
+
+    /// What an unnamed group is called: its members' names (the engine names it the same way).
+    func autoTitle(_ chat: Chat) -> String {
+        chat.members.map { agent($0).name }.joined(separator: ", ")
     }
 
     func archiveChat(_ id: String) {

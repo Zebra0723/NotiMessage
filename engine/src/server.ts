@@ -24,6 +24,16 @@ const MIME_EXT: Record<string, string> = {
   "text/plain": ".txt",
 };
 
+/** Run an edit whose plain errors mean "you asked for something not allowed" (400, not 500). */
+function refusal<T>(f: () => T): T {
+  try {
+    return f();
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, (e as Error).message);
+  }
+}
+
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 
@@ -116,7 +126,7 @@ export function createApp(crew: Crew, cfg: Config) {
   on("POST", "/agents", async (req) => {
     const b = await body(req);
     if (typeof b.name !== "string" || !b.name.trim()) throw new HttpError(400, "name is required");
-    const s = agents.create(b as Parameters<typeof agents.create>[0]);
+    const s = refusal(() => agents.create(b as Parameters<typeof agents.create>[0]));
     crew.emitAgents();
     crew.ensureDms();
     return json(agents.dto(s), 201);
@@ -124,7 +134,8 @@ export function createApp(crew: Crew, cfg: Config) {
   on("GET", "/agents/:id", (_r, p) => json(agents.dto(agentOr404(p.id!))));
   on("PATCH", "/agents/:id", async (req, p) => {
     agentOr404(p.id!);
-    const s = agents.update(p.id!, await body(req));
+    const patch = await body(req);
+    const s = refusal(() => agents.update(p.id!, patch));
     crew.emitAgents();
     return json(agents.dto(s));
   });
@@ -179,6 +190,16 @@ export function createApp(crew: Crew, cfg: Config) {
     crew.archiveChat(p.id!);
     return json({ ok: true });
   });
+  on("GET", "/chats/:id/photo", (_r, p) => {
+    const f = crew.chatPhotoFile(p.id!);
+    if (!f) throw new HttpError(404, "no photo");
+    return new Response(Bun.file(f), { headers: { "Cache-Control": "private, max-age=31536000, immutable" } });
+  });
+  on("PUT", "/chats/:id/photo", async (req, p) => {
+    const mime = (req.headers.get("content-type") ?? "").split(";")[0]!.trim();
+    return json(crew.setChatPhoto(p.id!, new Uint8Array(await req.arrayBuffer()), mime));
+  });
+  on("DELETE", "/chats/:id/photo", (_r, p) => json(crew.clearChatPhoto(p.id!)));
   on("GET", "/chats/:id/messages", (_r, p, url) => {
     if (!store.getChat(p.id!)) throw new HttpError(404, "no such chat");
     const before = url.searchParams.get("before");

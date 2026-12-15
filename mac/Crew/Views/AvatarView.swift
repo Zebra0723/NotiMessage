@@ -44,7 +44,8 @@ struct AgentAvatar: View {
     }
 }
 
-/// Group chat avatar: up to three member avatars clustered, like Messages.
+/// Group chat avatar: the group's own photo if it has one, otherwise up to three member avatars
+/// clustered, like Messages.
 struct ChatAvatar: View {
     @Environment(CrewStore.self) private var store
     let chat: Chat
@@ -53,7 +54,9 @@ struct ChatAvatar: View {
     var body: some View {
         let members = chat.members.prefix(3).map { store.agent($0) }
         Group {
-            if chat.isDM || members.count <= 1 {
+            if !chat.isDM, let path = chat.photoPath {
+                GroupPhoto(path: path, size: size)
+            } else if chat.isDM || members.count <= 1 {
                 AgentAvatar(agent: members.first ?? Agent.placeholder("system"), size: size, showStatus: chat.isDM)
             } else if members.count == 2 {
                 ZStack {
@@ -75,6 +78,29 @@ struct ChatAvatar: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// A group's own photo, round, loaded with the engine token like agent avatars.
+struct GroupPhoto: View {
+    @Environment(CrewStore.self) private var store
+    let path: String
+    var size: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.secondary.opacity(0.18))
+            if let image {
+                Image(nsImage: image).resizable().scaledToFill()
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .task(id: path) {
+            if let hit = ImageCache.shared.cached(path) { image = hit; return }
+            image = await ImageCache.shared.image(path: path, api: store.api)
+        }
     }
 }
 

@@ -3,11 +3,13 @@ import { actionById, providerById } from "./actions";
 import type { AgentRegistry } from "./agents";
 import type { ClaudeResult, ClaudeRunner } from "./claude";
 import type { Config } from "./config";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { extractHandoffLines, type CometAIBridge } from "./cometai";
 import { buildUserContent, systemPrompt, triggerHasImages } from "./context";
 import { newId, type Store } from "./db";
 import { pickRoute, nextTier, minTier, type Route } from "./router";
-import { extractMentions, guardImpersonation, mentionKey, parseAgentOutput, redactSecrets, type ParsedOutput } from "./rules";
+import { extractMentions, guardImpersonation, mentionKey, parseAgentOutput, redactSecrets, type Mentions, type ParsedOutput } from "./rules";
 import type { AgentConfig, Chat, ChatDTO, Message, MessageDTO, ServerEvent, Tier } from "./types";
 
 export class HttpError extends Error {
@@ -31,6 +33,13 @@ interface InvokeOpts {
 
 const APPROVAL_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_TEXT = 20_000;
+const MAX_PHOTO = 8 * 1024 * 1024;
+const PHOTO_EXT: Record<string, string> = { "image/png": ".png", "image/jpeg": ".jpg", "image/heic": ".heic", "image/webp": ".webp", "image/gif": ".gif" };
+
+/** "Gremlin", "Gremlin and Moth", "Comet, Gremlin and Moth". */
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
 
 export class Crew {
   /** Resolves when all agent work for a message is done (tests await this). */
@@ -66,7 +75,7 @@ export class Crew {
       chatId: chat.id,
       sender: "system",
       kind: "system",
-      text: "Welcome to Crew! Agents only reply when you @mention them. Try “@comet what can you all do?”. Change anyone's photo, name and colour in Settings › Agents.",
+      text: "Welcome to Crew! Agents only reply when you @mention them, or @all for everyone in the chat. Try “@comet what can you all do?”. Change anyone's photo, name and colour in Settings › Agents, and a group's name and photo in its details (ⓘ).",
     });
     this.emitMessage(m);
   }
@@ -99,6 +108,11 @@ export class Crew {
     return this.agents.get(id)?.config.name ?? id;
   }
 
+  /** What an unnamed group is called: its members' names, like Messages. */
+  private autoTitle(members: string[]): string {
+    return members.map((m) => this.name(m)).join(", ");
+  }
+
   // ---------------- chats ----------------
 
   chatDTOs(): ChatDTO[] {
@@ -128,7 +142,7 @@ export class Crew {
       if (existing) return this.store.chatDTO(existing);
     }
     if (kind === "group" && !members.length) throw new HttpError(400, "pick at least one agent");
-    const title = String(input.title ?? "").trim().slice(0, 80) || (kind === "dm" ? this.name(members[0]!) : members.map((m) => this.name(m)).join(", "));
+    const title = String(input.title ?? "").trim().slice(0, 80) || (kind === "dm" ? this.name(members[0]!) : this.autoTitle(members));
     const chat = this.store.createChat({ kind, title, members, at });
     const dto = this.store.chatDTO(chat);
     this.emit({ type: "chat", chat: dto });
@@ -139,7 +153,6 @@ export class Crew {
     const chat = this.store.getChat(id);
     if (!chat) throw new HttpError(404, "no such chat");
     const next: Parameters<Store["updateChat"]>[1] = {};
-    if (typeof patch.title === "string") next.title = patch.title.trim().slice(0, 80) || chat.title;
     if (typeof patch.pinned === "boolean") next.pinned = patch.pinned;
     if (typeof patch.muted === "boolean") next.muted = patch.muted;
     if (Array.isArray(patch.members)) {
@@ -148,9 +161,69 @@ export class Crew {
       for (const m of members) if (!this.agents.get(m)) throw new HttpError(400, `no agent called ${m}`);
       if (!members.length) throw new HttpError(400, "a group needs at least one agent");
       next.members = members;
+      // An unnamed group keeps showing who's in it.
+      if (chat.title === this.autoTitle(chat.members)) next.title = this.autoTitle(members);
+    }
+    if (typeof patch.title === "string") {
+      // Clearing a group's name goes back to its members' names.
+      next.title = patch.title.trim().slice(0, 80) || (chat.kind === "group" ? this.autoTitle(next.members ?? chat.members) : chat.title);
     }
     const updated = this.store.updateChat(id, next)!;
     const dto = this.store.chatDTO(updated);
+    this.emit({ type: "chat", chat: dto });
+    return dto;
+  }
+
+  // ---------------- group photos ----------------
+
+  private get photosDir(): string {
+    return join(this.cfg.dataDir, "chat-photos");
+  }
+
+  /** The group's photo on disk, or null. */
+  chatPhotoFile(id: string): string | null {
+    const chat = this.store.getChat(id);
+    if (!chat) throw new HttpError(404, "no such chat");
+    if (!chat.photo) return null;
+    const p = join(this.photosDir, chat.photo);
+    return existsSync(p) ? p : null;
+  }
+
+  /** A group's own photo. A DM shows its agent's photo, which is changed in Settings › Agents. */
+  setChatPhoto(id: string, bytes: Uint8Array, mime: string): ChatDTO {
+    const chat = this.store.getChat(id);
+    if (!chat) throw new HttpError(404, "no such chat");
+    if (chat.kind === "dm") throw new HttpError(400, "a DM shows the agent's own photo; change it in Settings › Agents");
+    const ext = PHOTO_EXT[mime];
+    if (!ext) throw new HttpError(415, `a group photo must be PNG, JPEG, HEIC, WebP or GIF (got ${mime || "nothing"})`);
+    if (!bytes.byteLength) throw new HttpError(400, "the photo is empty");
+    if (bytes.byteLength > MAX_PHOTO) throw new HttpError(413, "the photo is larger than 8 MB");
+    mkdirSync(this.photosDir, { recursive: true });
+    // A new name each time, so the app's image cache can't show the old one.
+    const name = `${chat.id}-${Date.now().toString(36)}${ext}`;
+    writeFileSync(join(this.photosDir, name), bytes);
+    this.retirePhoto(chat);
+    return this.saveChat(id, { photo: name });
+  }
+
+  clearChatPhoto(id: string): ChatDTO {
+    const chat = this.store.getChat(id);
+    if (!chat) throw new HttpError(404, "no such chat");
+    this.retirePhoto(chat);
+    return this.saveChat(id, { photo: null });
+  }
+
+  /** Old photos go to data/.trash rather than being deleted. */
+  private retirePhoto(chat: Chat): void {
+    const old = chat.photo ? join(this.photosDir, chat.photo) : null;
+    if (!old || !existsSync(old)) return;
+    const trash = join(this.cfg.dataDir, ".trash");
+    mkdirSync(trash, { recursive: true });
+    renameSync(old, join(trash, chat.photo!));
+  }
+
+  private saveChat(id: string, patch: Parameters<Store["updateChat"]>[1]): ChatDTO {
+    const dto = this.store.chatDTO(this.store.updateChat(id, patch)!);
     this.emit({ type: "chat", chat: dto });
     return dto;
   }
@@ -207,7 +280,8 @@ export class Crew {
     const replyTo = typeof input.replyTo === "string" && this.store.getMessage(input.replyTo)?.chatId === chatId ? input.replyTo : null;
     const { text, redacted } = redactSecrets(rawText);
     const mentions = extractMentions(text, this.agents.mentionTargets());
-    const msg = this.store.addMessage({ id, chatId, sender: "me", text, replyTo, attachments, mentions: mentions.ids });
+    const mentioned = mentions.all ? [...new Set([...mentions.ids, ...chat.members])] : mentions.ids;
+    const msg = this.store.addMessage({ id, chatId, sender: "me", text, replyTo, attachments, mentions: mentioned });
     this.emitMessage(msg);
     this.emitChat(chatId);
     if (redacted) {
@@ -221,44 +295,52 @@ export class Crew {
     return this.messageDTO(this.store.getMessage(msg.id)!);
   }
 
-  /** Rules 1, 3 & 7: only mentioned agents (or the DM's agent) are called; nobody else speaks. */
-  private async dispatch(chat: Chat, msg: Message, mentions: { ids: string[]; unknown: string[] }): Promise<void> {
-    let targets: string[] = [];
+  /**
+   * Rules 1, 3, 7 & 8: only mentioned members (or the DM's agent) are called; nobody else speaks.
+   * Mentioning someone who isn't in the chat never brings them in: I add people in the chat's details.
+   */
+  private async dispatch(chat: Chat, msg: Message, mentions: Mentions): Promise<void> {
+    let targets: string[];
+    const outside = mentions.ids.filter((id) => !chat.members.includes(id));
+    const names = joinNames(outside.map((o) => this.name(o)));
+    const notHere = (where: string) =>
+      outside.length > 1
+        ? `${names} aren't in this ${where}, so that message didn't reach them.`
+        : `${names} isn't in this ${where}, so that message didn't reach ${names}.`;
+    const them = outside.length > 1 ? "them" : names;
     if (chat.kind === "dm") {
-      const dmAgent = chat.members[0]!;
-      targets = [dmAgent];
-      const others = mentions.ids.filter((id) => id !== dmAgent);
-      if (others.length) {
-        this.note(chat, `${others.map((o) => this.name(o)).join(" and ")} ${others.length > 1 ? "aren't" : "isn't"} in this DM. Start a group chat (⌘N) to bring them in.`);
-      }
+      targets = [chat.members[0]!];
+      if (outside.length) this.note(chat, `${notHere("conversation")} Start a group (⌘N) to talk to ${them} together.`);
     } else {
-      targets = mentions.ids;
-      const missing = targets.filter((id) => !chat.members.includes(id));
-      if (missing.length) {
-        const updated = this.store.updateChat(chat.id, { members: [...chat.members, ...missing] })!;
-        chat.members = updated.members;
-        this.note(chat, `${missing.map((m) => this.name(m)).join(" and ")} joined the chat.`);
-      }
+      // @all: everyone in this chat, except agents I've switched off.
+      const everyone = mentions.all ? chat.members.filter((id) => this.agents.get(id)?.config.enabled !== false) : [];
+      targets = [...new Set([...mentions.ids.filter((id) => chat.members.includes(id)), ...everyone])];
+      if (outside.length) this.note(chat, `${notHere("group")} You can add ${them} in the group's details (ⓘ).`);
+      if (mentions.all && !everyone.length) this.note(chat, "Everyone in this group is switched off in Settings › Agents, so nobody saw that.");
     }
     if (mentions.unknown.length) {
-      const crew = this.agents.list().filter((s) => !s.loadError).map((s) => `@${s.config.id}`).join(", ");
-      this.hostSays(chat, `I don't know anyone called ${mentions.unknown.map((u) => "@" + u).join(", ")}. The crew is: ${crew}.`);
+      const here = chat.kind === "group" ? `In this group: ${[...chat.members.map((m) => `@${m}`), "@all"].join(", ")}.` : "";
+      this.hostSays(chat, `There's no one called ${joinNames(mentions.unknown.map((u) => "@" + u))}. ${here}`.trim(), { fallback: "system" });
     }
     const budget: HopBudget = { hops: 0 };
     await Promise.all(targets.map((id) => this.invoke(id, chat, msg, { budget, hop: 0 })));
   }
 
-  /** A message from Comet (the host), or from "system" if the host itself is down. */
-  private hostSays(chat: Chat, text: string, meta: Record<string, unknown> = {}, about?: string): Message {
+  /**
+   * A message from Comet (the host). Comet only speaks in chats it's in (rule 8), so anywhere else,
+   * or when Comet itself is down, the same words come from Crew as a system line.
+   */
+  private hostSays(chat: Chat, text: string, opts: { meta?: Record<string, unknown>; about?: string; fallback?: "system" | "error" } = {}): Message {
     const host = this.agents.host();
     const hostId = host?.config.id;
-    const hostOk = hostId && hostId !== about && !this.agents.hardDownReason(hostId) && !host.runtimeError;
-    return this.post(chat, { chatId: chat.id, sender: hostOk ? hostId : "system", kind: hostOk ? "text" : "error", text, meta });
+    const hostOk = hostId && chat.members.includes(hostId) && hostId !== opts.about && !this.agents.hardDownReason(hostId) && !host.runtimeError;
+    const kind = hostOk ? "text" : (opts.fallback ?? "error");
+    return this.post(chat, { chatId: chat.id, sender: hostOk ? hostId : "system", kind, text, meta: opts.meta ?? {} });
   }
 
   /** Rule 7: no silent failures. */
   private reportDown(chat: Chat, agentId: string, reason: string): void {
-    this.hostSays(chat, `⚠️ ${this.name(agentId)} is down right now: ${reason.replace(/\.$/, "")}.`, { down: agentId }, agentId);
+    this.hostSays(chat, `⚠️ ${this.name(agentId)} is down right now: ${reason.replace(/\.$/, "")}.`, { meta: { down: agentId }, about: agentId });
   }
 
   private async invoke(agentId: string, chat: Chat, trigger: Message, opts: InvokeOpts): Promise<void> {
@@ -280,7 +362,7 @@ export class Crew {
         if (r.text) providerTexts.push(r.text);
       }
       const route = pickRoute(agent, { text: opts.handoff ? `${trigger.text}\n${taskText}` : taskText, hasImages: agent.vision && triggerHasImages(this.store, trigger) });
-      const sys = systemPrompt(agent, this.agents, this.cfg.userName);
+      const sys = systemPrompt(agent, this.agents, this.cfg.userName, chat);
       const { content } = buildUserContent(this.store, this.agents, {
         agent,
         chat,
@@ -458,15 +540,17 @@ export class Crew {
         continue;
       }
       if (target.config.id === agent.id) continue;
+      // Rule 8: a handoff never brings anyone into the chat.
+      if (!chat.members.includes(target.config.id)) {
+        const where = chat.kind === "group" ? "Add them in the group's details (ⓘ) if you want them in on it." : "Ask them in their own chat, or start a group with both (⌘N).";
+        this.note(chat, `${agent.name} wanted to pass this to ${target.config.name}, but ${target.config.name} isn't in this ${chat.kind === "group" ? "group" : "conversation"}. ${where}`);
+        continue;
+      }
       if (opts.budget.hops >= this.cfg.maxHops) {
         this.note(chat, `Handoff limit reached (${this.cfg.maxHops} per message), so ${target.config.name} wasn't asked.`);
         break;
       }
       opts.budget.hops++;
-      if (chat.kind === "group" && !chat.members.includes(target.config.id)) {
-        chat.members = this.store.updateChat(chat.id, { members: [...chat.members, target.config.id] })!.members;
-        this.note(chat, `${target.config.name} joined the chat.`);
-      }
       await this.invoke(target.config.id, chat, trigger, { budget: opts.budget, hop: opts.hop + 1, handoff: { from: agent.name, task: h.task || trigger.text } });
     }
   }

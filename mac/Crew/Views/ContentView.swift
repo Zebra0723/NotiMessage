@@ -34,6 +34,9 @@ struct ContentView: View {
         .frame(minWidth: 720, minHeight: 460)
         .sheet(isPresented: $store.showNewChat) { NewChatSheet() }
         .sheet(isPresented: $store.showQuickSwitcher) { QuickSwitcher() }
+        .sheet(isPresented: Binding(get: { store.editingGroupId != nil }, set: { if !$0 { store.editingGroupId = nil } })) {
+            if let chat = store.chat(store.editingGroupId) { GroupIdentitySheet(chat: chat) }
+        }
     }
 
     private var placeholder: some View {

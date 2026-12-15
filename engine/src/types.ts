@@ -75,6 +75,7 @@ export interface ChatRow {
   muted: number;
   archived: number;
   last_read_seq: number;
+  photo: string | null; // file name in data/chat-photos (groups only)
   created_at: number;
   updated_at: number;
 }
@@ -88,6 +89,8 @@ export interface Chat {
   muted: boolean;
   archived: boolean;
   lastReadSeq: number;
+  /** A group's own photo: a file name in data/chat-photos that changes with every new photo, so it doubles as a cache key. */
+  photo: string | null;
   createdAt: number;
   updatedAt: number;
 }

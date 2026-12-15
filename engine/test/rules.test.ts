@@ -17,7 +17,7 @@ const crew = [
 
 describe("rule 3: @mention detection is plain regex", () => {
   test("finds mentions by id or name, case-insensitive, in order, deduped", () => {
-    expect(extractMentions("@Moth update? also @gremlin and @MOTH again", crew)).toEqual({ ids: ["moth", "gremlin"], unknown: [] });
+    expect(extractMentions("@Moth update? also @gremlin and @MOTH again", crew)).toEqual({ ids: ["moth", "gremlin"], unknown: [], all: false });
     expect(extractMentions("hey @NightOwl", crew).ids).toEqual(["nightowl"]);
   });
   test("ignores emails, code, and punctuation around handles", () => {
@@ -26,7 +26,13 @@ describe("rule 3: @mention detection is plain regex", () => {
     expect(extractMentions("(@comet), @moth's report!", crew).ids).toEqual(["comet", "moth"]);
   });
   test("reports unknown handles", () => {
-    expect(extractMentions("@bob @comet", crew)).toEqual({ ids: ["comet"], unknown: ["bob"] });
+    expect(extractMentions("@bob @comet", crew)).toEqual({ ids: ["comet"], unknown: ["bob"], all: false });
+  });
+  test("@all and @everyone mean everyone in the chat, not an unknown handle", () => {
+    expect(extractMentions("@all quick check-in", crew)).toEqual({ ids: [], unknown: [], all: true });
+    expect(extractMentions("@Everyone and @moth", crew)).toEqual({ ids: ["moth"], unknown: [], all: true });
+    expect(extractMentions("@all-hands meeting", crew)).toEqual({ ids: [], unknown: ["all-hands"], all: false });
+    expect(extractMentions("mail all@crew.dev, or `@all`", crew).all).toBe(false);
   });
 });
 

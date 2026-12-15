@@ -43,6 +43,25 @@ extension PendingAttachment {
     }
 }
 
+/// One row of @mention autocomplete: an agent in this chat, or @all.
+private enum MentionSuggestion: Identifiable {
+    case everyone
+    case agent(Agent)
+
+    var id: String {
+        switch self {
+        case .everyone: return "@all"
+        case .agent(let a): return a.id
+        }
+    }
+    var handle: String {
+        switch self {
+        case .everyone: return "all"
+        case .agent(let a): return a.mentionHandle
+        }
+    }
+}
+
 struct ComposerView: View {
     @Environment(CrewStore.self) private var store
     let chat: Chat
@@ -61,14 +80,33 @@ struct ComposerView: View {
         return String(token.dropFirst())
     }
 
-    private var suggestions: [Agent] {
+    /// Only people in this chat can be asked here, so only they are suggested, plus @all in a group.
+    private var suggestions: [MentionSuggestion] {
         guard let q = mentionQuery?.lowercased() else { return [] }
-        let pool = chat.isDM ? store.agents.filter { chat.members.contains($0.id) } : store.agents
-        let rank: (Agent) -> Int = { chat.members.contains($0.id) ? 0 : 1 }
-        return Array(pool
+        let agents = store.agents
+            .filter { chat.members.contains($0.id) }
             .filter { q.isEmpty || $0.name.lowercased().hasPrefix(q) || $0.id.hasPrefix(q) }
-            .sorted { (rank($0), $0.name) < (rank($1), $1.name) }
-            .prefix(6))
+            .sorted { $0.name < $1.name }
+            .prefix(5)
+            .map(MentionSuggestion.agent)
+        let everyone = !chat.isDM && chat.members.count > 1 && (q.isEmpty || "all".hasPrefix(q) || "everyone".hasPrefix(q))
+        // Typing "@a…" puts @all first; otherwise it comes after the names.
+        if everyone && !q.isEmpty { return [.everyone] + agents }
+        return agents + (everyone ? [MentionSuggestion.everyone] : [])
+    }
+
+    /// Agents @mentioned in the draft who aren't in this chat (they won't see it).
+    private var outsiders: [Agent] {
+        let pattern = #/(?:^|[^\w@./])@([A-Za-z][A-Za-z0-9_-]{0,31})/#
+        let key: (String) -> String = { $0.lowercased().replacingOccurrences(of: "[\\s_-]+", with: "", options: .regularExpression) }
+        var found: [Agent] = []
+        for m in text.matches(of: pattern) {
+            let handle = key(String(m.output.1))
+            guard let a = store.agents.first(where: { key($0.id) == handle || key($0.name) == handle }),
+                  !chat.members.contains(a.id), !found.contains(where: { $0.id == a.id }) else { continue }
+            found.append(a)
+        }
+        return found
     }
 
     private var canSend: Bool {
@@ -84,7 +122,7 @@ struct ComposerView: View {
     }
 
     private var hasAccessory: Bool {
-        !suggestions.isEmpty || store.replyingTo[chat.id] != nil || !attachments.isEmpty || looksSecret || nobodyMentioned
+        !suggestions.isEmpty || store.replyingTo[chat.id] != nil || !attachments.isEmpty || looksSecret || nobodyMentioned || !outsiders.isEmpty
     }
 
     /// The typed text's frame, in the conversation's coordinate space.
@@ -101,8 +139,10 @@ struct ComposerView: View {
                         Label("This looks like a secret. Crew will redact it, but it's safer not to paste secrets into chats.", systemImage: "lock.trianglebadge.exclamationmark")
                             .font(.caption)
                             .foregroundStyle(Color(nsColor: .systemOrange))
+                    } else if !outsiders.isEmpty {
+                        outsidersNote
                     } else if nobodyMentioned {
-                        Text("Nobody is @mentioned, so nobody will reply. Type @ to pick someone.")
+                        Text("Nobody is @mentioned, so nobody will reply. Type @ to pick someone, or @all for everyone.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -227,11 +267,32 @@ struct ComposerView: View {
         return .handled
     }
 
-    private func accept(_ agent: Agent) {
+    private func accept(_ pick: MentionSuggestion) {
         if let r = text.range(of: "@[A-Za-z0-9_-]*$", options: .regularExpression) {
-            text.replaceSubrange(r, with: "@\(agent.mentionHandle) ")
+            text.replaceSubrange(r, with: "@\(pick.handle) ")
         }
         suggestionIndex = 0
+    }
+
+    /// "Comet isn't in this group": they won't see the message unless I add them first.
+    private var outsidersNote: some View {
+        let names = outsiders.map(\.name)
+        let list = names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names.last! : names[0]
+        let isAre = names.count > 1 ? "aren't" : "isn't"
+        return HStack(spacing: 8) {
+            Label("\(list) \(isAre) in this \(chat.isDM ? "conversation" : "group"), so this won't reach \(names.count > 1 ? "them" : list).",
+                  systemImage: "person.crop.circle.badge.questionmark")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            if !chat.isDM {
+                Button(names.count > 1 ? "Add Them" : "Add \(list)") {
+                    store.updateChat(chat.id, ["members": chat.members + outsiders.map(\.id)])
+                }
+                .controlSize(.small)
+                .help("Add to this group, so they can see your messages here")
+            }
+        }
     }
 
     /// The bubble appears at once and rises out of this field; the engine catches up behind it.
@@ -254,17 +315,23 @@ struct ComposerView: View {
 
     private var suggestionList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(suggestions.enumerated()), id: \.element.id) { i, agent in
-                Button { accept(agent) } label: {
+            ForEach(Array(suggestions.enumerated()), id: \.element.id) { i, pick in
+                Button { accept(pick) } label: {
                     HStack(spacing: 8) {
-                        AgentAvatar(agent: agent, size: 22, showStatus: true)
-                        Text(agent.name).fontWeight(.medium)
-                        Text("@\(agent.id)").foregroundStyle(.secondary)
-                        if !chat.members.contains(agent.id) {
-                            Text("not in chat").font(.caption).foregroundStyle(.tertiary)
+                        switch pick {
+                        case .agent(let agent):
+                            AgentAvatar(agent: agent, size: 22, showStatus: true)
+                            Text(agent.name).fontWeight(.medium)
+                            Text("@\(agent.id)").foregroundStyle(.secondary)
+                            Spacer()
+                            Text(agent.job).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        case .everyone:
+                            ChatAvatar(chat: chat, size: 22)
+                            Text("Everyone").fontWeight(.medium)
+                            Text("@all").foregroundStyle(.secondary)
+                            Spacer()
+                            Text("All \(chat.members.count) in this group").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
-                        Spacer()
-                        Text(agent.job).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

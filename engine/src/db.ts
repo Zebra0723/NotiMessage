@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS projects (
 
 /** Columns added after the first release, for databases made before them. */
 const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
+  ["chats", "photo", "TEXT"],
   ["parts", "project_id", "INTEGER"],
   ["parts", "url", "TEXT NOT NULL DEFAULT ''"],
   ["parts", "price", "TEXT NOT NULL DEFAULT ''"],
@@ -208,6 +209,7 @@ export class Store {
       muted: !!r.muted,
       archived: !!r.archived,
       lastReadSeq: r.last_read_seq,
+      photo: r.photo || null,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
     };
@@ -246,13 +248,13 @@ export class Store {
     return rows.map((r) => this.chatFromRow(r));
   }
 
-  updateChat(id: string, patch: Partial<Pick<Chat, "title" | "members" | "pinned" | "muted" | "archived">>): Chat | null {
+  updateChat(id: string, patch: Partial<Pick<Chat, "title" | "members" | "pinned" | "muted" | "archived" | "photo">>): Chat | null {
     const cur = this.getChat(id);
     if (!cur) return null;
     const next = { ...cur, ...patch };
     this.db
-      .query(`UPDATE chats SET title = ?, members = ?, pinned = ?, muted = ?, archived = ? WHERE id = ?`)
-      .run(next.title, JSON.stringify(next.members), next.pinned ? 1 : 0, next.muted ? 1 : 0, next.archived ? 1 : 0, id);
+      .query(`UPDATE chats SET title = ?, members = ?, pinned = ?, muted = ?, archived = ?, photo = ? WHERE id = ?`)
+      .run(next.title, JSON.stringify(next.members), next.pinned ? 1 : 0, next.muted ? 1 : 0, next.archived ? 1 : 0, next.photo, id);
     return this.getChat(id);
   }
 

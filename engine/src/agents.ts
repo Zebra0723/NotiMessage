@@ -13,10 +13,16 @@ import {
   type FSWatcher,
 } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { SAFE_TOOLS, mentionKey } from "./rules";
+import { EVERYONE_HANDLES, SAFE_TOOLS, mentionKey } from "./rules";
 import { TIERS, type AgentConfig, type AgentDTO, type AgentState, type Effort, type Tier } from "./types";
 
 export const AGENT_ID_RE = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** @all and @everyone mean everyone in a chat, so no agent can be called that. */
+function reserveCheck(name: string): void {
+  const key = mentionKey(name);
+  if (EVERYONE_HANDLES.has(key)) throw new Error(`"${name}" is taken: @${key} means everyone in the chat`);
+}
 export const SOUND_PRESETS = [
   "sparkle",
   "lullaby",
@@ -445,6 +451,8 @@ export class AgentRegistry {
   create(input: Partial<AgentConfig> & { id?: string; name: string }): AgentState {
     const id = (input.id ?? input.name).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z]+/, "").slice(0, 32);
     if (!AGENT_ID_RE.test(id)) throw new Error(`can't make an agent id from "${input.name}"`);
+    reserveCheck(id);
+    reserveCheck(input.name);
     if (existsSync(join(this.agentsDir, `${id}.md`))) throw new Error(`an agent called ${id} already exists`);
     const warnings: string[] = [];
     const cfg = normalizeAgent(id, { ...defaultAgent(id), ...input, id } as Record<string, unknown>, input.persona ?? "", warnings);
@@ -457,6 +465,7 @@ export class AgentRegistry {
     const s = this.agents.get(id);
     if (!s || s.loadError) throw new Error(s?.loadError ?? `no agent ${id}`);
     const { id: _ignored, avatar: _avatar, ...rest } = patch;
+    if (typeof rest.name === "string") reserveCheck(rest.name);
     const merged: Record<string, unknown> = { ...s.config, ...rest };
     if (rest.escalation && typeof rest.escalation === "object") merged.escalation = { ...s.config.escalation, ...(rest.escalation as object) };
     if (rest.settings && typeof rest.settings === "object") merged.settings = { ...s.config.settings, ...(rest.settings as object) };

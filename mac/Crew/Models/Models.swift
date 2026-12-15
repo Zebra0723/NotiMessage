@@ -199,12 +199,17 @@ struct Chat: Codable, Identifiable, Hashable {
     var muted: Bool
     var archived: Bool
     var lastReadSeq: Int
+    /// A group's own photo (a file name that changes with every new photo), or nil.
+    var photo: String?
     var createdAt: Double
     var updatedAt: Double
     var unread: Int
     var lastMessage: Message?
 
     var isDM: Bool { kind == "dm" }
+    /// Where the group's photo is served. The file name doubles as the cache key.
+    var photoPath: String? { photo.map { Chat.photoPath(id, $0) } }
+    static func photoPath(_ id: String, _ photo: String) -> String { "/chats/\(id)/photo?v=\(APIClient.pathEscape(photo))" }
     var updatedDate: Date { Date(timeIntervalSince1970: updatedAt / 1000) }
 }
 

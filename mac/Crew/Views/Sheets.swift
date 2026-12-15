@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - ⌘K Quick Switcher
 
@@ -181,14 +183,145 @@ struct NewChatSheet: View {
     }
 }
 
+// MARK: - Change Name and Photo
+
+/// A group's name and photo, like Messages. Nothing is saved until Done.
+struct GroupIdentitySheet: View {
+    @Environment(CrewStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let chat: Chat
+
+    @State private var name = ""
+    @State private var newPhoto: NSImage?
+    @State private var removePhoto = false
+    @State private var dropHover = false
+    @State private var saving = false
+    @State private var error: String?
+    @FocusState private var nameFocused: Bool
+
+    private var live: Chat { store.chat(chat.id) ?? chat }
+    /// The name as I set it: empty when the group just shows who's in it.
+    private var currentName: String { live.title == store.autoTitle(live) ? "" : live.title }
+    private var showsPhoto: Bool { newPhoto != nil || (live.photo != nil && !removePhoto) }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Text("Change Name and Photo").font(.headline)
+
+            preview
+                .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: dropHover ? 3 : 0))
+                .onDrop(of: [.fileURL, .image], isTargeted: $dropHover) { providers in
+                    PendingAttachment.load(from: providers) { att in
+                        guard let img = att.preview else { return }
+                        newPhoto = img
+                        removePhoto = false
+                    }
+                }
+                .help("Drop a photo here")
+                .padding(.top, 4)
+
+            HStack(spacing: 8) {
+                Button("Choose Photo…", action: pickPhoto)
+                if showsPhoto {
+                    Button("Remove Photo", role: .destructive) {
+                        newPhoto = nil
+                        removePhoto = true
+                    }
+                }
+            }
+            .controlSize(.small)
+
+            VStack(spacing: 4) {
+                TextField(store.autoTitle(live), text: $name)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.center)
+                    .focused($nameFocused)
+                    .onSubmit(save)
+                Text("Leave it empty to show who's in the group.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if let error {
+                Text(error).font(.caption).foregroundStyle(Color(nsColor: .systemRed)).multilineTextAlignment(.center)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Done", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(saving)
+            }
+        }
+        .padding(20)
+        .frame(width: 340)
+        .onAppear {
+            name = currentName
+            nameFocused = true
+        }
+    }
+
+    /// The photo as it will look after Done.
+    @ViewBuilder private var preview: some View {
+        if let newPhoto {
+            Image(nsImage: newPhoto)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 96, height: 96)
+                .clipShape(Circle())
+        } else {
+            ChatAvatar(chat: removePhoto ? withoutPhoto : live, size: 96)
+        }
+    }
+
+    private var withoutPhoto: Chat {
+        var c = live
+        c.photo = nil
+        return c
+    }
+
+    private func pickPhoto() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a photo for “\(live.title)”"
+        guard panel.runModal() == .OK, let url = panel.url, let img = NSImage(contentsOf: url) else { return }
+        newPhoto = img
+        removePhoto = false
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed != currentName { try await store.saveChat(live.id, ["title": trimmed]) }
+                if let newPhoto {
+                    try await store.setGroupPhoto(live.id, image: newPhoto)
+                } else if removePhoto, live.photo != nil {
+                    try await store.clearGroupPhoto(live.id)
+                }
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
 // MARK: - Inspector (⌘I)
 
 struct ChatInfoView: View {
     @Environment(CrewStore.self) private var store
     let chat: Chat
-    @State private var title = ""
     @State private var confirmDelete = false
     @State private var confirmRemove: Agent?
+    @State private var dropHover = false
 
     private var live: Chat { store.chat(chat.id) ?? chat }
 
@@ -196,15 +329,29 @@ struct ChatInfoView: View {
         Form {
             Section {
                 VStack(spacing: 8) {
-                    ChatAvatar(chat: live, size: 64)
                     if live.isDM {
+                        ChatAvatar(chat: live, size: 64)
                         Text(store.agent(live.members.first ?? "").name).font(.title3.weight(.semibold))
                     } else {
-                        TextField("Name", text: $title)
-                            .multilineTextAlignment(.center)
+                        // Drop a photo straight onto the group's picture, or use the button.
+                        ChatAvatar(chat: live, size: 64)
+                            .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: dropHover ? 3 : 0))
+                            .onDrop(of: [.fileURL, .image], isTargeted: $dropHover) { providers in
+                                PendingAttachment.load(from: providers) { att in
+                                    guard let img = att.preview else { return }
+                                    Task {
+                                        do { try await store.setGroupPhoto(live.id, image: img) } catch { store.lastError = error.localizedDescription }
+                                    }
+                                }
+                            }
+                            .help("Drop a photo here to make it the group's photo")
+                        Text(live.title)
                             .font(.title3.weight(.semibold))
-                            .textFieldStyle(.plain)
-                            .onSubmit { store.updateChat(live.id, ["title": title]) }
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                        Button("Change Name and Photo…") { store.editingGroupId = live.id }
+                            .buttonStyle(.link)
+                            .font(.callout)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -255,7 +402,6 @@ struct ChatInfoView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { title = live.title }
         .confirmationDialog("Delete this conversation?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive) { store.archiveChat(live.id) }
         } message: {

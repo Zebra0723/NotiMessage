@@ -91,6 +91,39 @@ echo "app trace around the send:"
 sed -n '/ flight /,$p' "$DEBUG_LOG" 2>/dev/null | head -90 | sed 's/^/  /'
 echo "(trace lines in all: $(wc -l < "$DEBUG_LOG" 2>/dev/null || echo none))"
 
+# A group without Comet, with its own name and photo: @comet only gets a note (Comet isn't in it, so it
+# doesn't join), and @all reaches both agents in the group. Made the most recent chat so it opens on relaunch.
+LAB="$(api POST /chats '{"kind":"group","title":"Flex Hand Lab","members":["gremlin","moth"]}' | jq -r .id)"
+PHOTO="$(mktemp -d)/group.png"
+python3 - "$PHOTO" <<'PY'
+import struct, sys, zlib
+# A 256 px warm gradient with a soft circle: stands in for a photo of the project.
+n = 256
+rows = bytearray()
+for y in range(n):
+    rows.append(0)
+    for x in range(n):
+        t = (x + y) / (2 * n)
+        r, g, b = int(255 - 40 * t), int(150 - 90 * t), int(60 + 120 * t)
+        if (x - 150) ** 2 + (y - 110) ** 2 < 60 ** 2:
+            r, g, b = (255, 236, 200)
+        rows += bytes((r, g, b))
+chunk = lambda k, d: struct.pack(">I", len(d)) + k + d + struct.pack(">I", zlib.crc32(k + d) & 0xFFFFFFFF)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(rows))) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(png)
+PY
+curl -sf -X PUT "$BASE/chats/$LAB/photo" -H "Authorization: Bearer $TOKEN" -H "Content-Type: image/png" --data-binary @"$PHOTO" | jq -r '"group photo: \(.photo)"'
+say "$LAB" "@comet can you check the servo order?" >/dev/null; sleep 2
+say "$LAB" "@all morning! where are we at?" >/dev/null; sleep 5
+echo "Flex Hand Lab (members: $(api GET /chats | jq -r --arg id "$LAB" '.[] | select(.id == $id) | .members | join(", ")')):"
+api GET "/chats/$LAB/messages?limit=10" | jq -r '.[] | "  \(.sender) [\(.kind)] \(.text[0:110])"'
+quit_app
+launch
+osascript -e 'tell application "NotiMessage" to activate' -e 'delay 0.4' \
+  -e 'tell application "System Events" to keystroke "i" using command down' >/dev/null 2>&1 || echo "(couldn't press ⌘I here)"
+sleep 2
+screencapture -x "$OUT/crew-group.png" && echo "captured group"
+
 # Dark mode: a DM with Comet, made the most recent chat so it opens on relaunch.
 DM="$(api POST /chats '{"kind":"dm","members":["comet"]}' | jq -r .id)"
 say "$DM" "hey Comet" >/dev/null; sleep 3

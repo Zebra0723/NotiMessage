@@ -7,7 +7,9 @@
 //  4. Side effects only via approval cards (see actions.ts); unsafe Claude tools are stripped.
 //  5. One job per agent: actions/context providers/turf keywords can't overlap (see agents.ts).
 //  6. Agents never pretend to be the user: guardImpersonation() below.
-//  7. Mentioning a down agent gets a reply from Comet (see orchestrator.ts).
+//  7. Mentioning a down agent gets a reply from Comet, or a system note in a chat Comet isn't in (see crew.ts).
+//  8. Only members of a chat are ever called in it. Mentioning (or handing off to) someone outside a
+//     group never adds them; I add people myself in the chat's details.
 
 /** Claude Code built-in tools with no side effects. Anything else is stripped unless CREW_ALLOW_UNSAFE_TOOLS=1. */
 export const SAFE_TOOLS = new Set(["Read", "Glob", "Grep", "WebSearch", "WebFetch"]);
@@ -28,11 +30,20 @@ export function mentionKey(s: string): string {
   return s.toLowerCase().replace(/[\s_-]+/g, "");
 }
 
+/** @all and @everyone mean everyone in this chat, so no agent can be called that. */
+export const EVERYONE_HANDLES = new Set(["all", "everyone"]);
+
+export interface Mentions {
+  ids: string[]; // known agents, in order, deduped
+  unknown: string[]; // handles that match nobody
+  all: boolean; // @all / @everyone
+}
+
 /**
- * Plain-code @mention detection. Returns known agent ids (in order, deduped) and unknown handles.
- * Emails (me@host), paths and mentions inside code are ignored.
+ * Plain-code @mention detection. Returns known agent ids (in order, deduped), unknown handles and
+ * whether @all was used. Emails (me@host), paths and mentions inside code are ignored.
  */
-export function extractMentions(text: string, agents: MentionTarget[]): { ids: string[]; unknown: string[] } {
+export function extractMentions(text: string, agents: MentionTarget[]): Mentions {
   const lookup = new Map<string, string>();
   for (const a of agents) {
     lookup.set(mentionKey(a.id), a.id);
@@ -40,8 +51,13 @@ export function extractMentions(text: string, agents: MentionTarget[]): { ids: s
   }
   const ids: string[] = [];
   const unknown: string[] = [];
+  let all = false;
   for (const m of stripCode(text).matchAll(MENTION_RE)) {
     const handle = m[2]!.replace(/[-_]+$/, "");
+    if (EVERYONE_HANDLES.has(handle.toLowerCase())) {
+      all = true;
+      continue;
+    }
     const id = lookup.get(mentionKey(handle));
     if (id) {
       if (!ids.includes(id)) ids.push(id);
@@ -49,7 +65,7 @@ export function extractMentions(text: string, agents: MentionTarget[]): { ids: s
       unknown.push(handle);
     }
   }
-  return { ids, unknown };
+  return { ids, unknown, all };
 }
 
 /** "deep" anywhere in my message (as a word) unlocks Opus. */

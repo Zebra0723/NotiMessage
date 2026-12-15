@@ -22,7 +22,7 @@ function hhmm(ms: number): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-export function systemPrompt(agent: AgentConfig, registry: AgentRegistry, userName: string): string {
+export function systemPrompt(agent: AgentConfig, registry: AgentRegistry, userName: string, chat?: Chat): string {
   const who = userName === "me" ? "the user" : userName;
   const lines: string[] = [];
   lines.push(agent.persona || `You are ${agent.name}.`);
@@ -48,17 +48,30 @@ export function systemPrompt(agent: AgentConfig, registry: AgentRegistry, userNa
     );
   }
   if (agent.role === "host") {
-    const roster = registry
-      .list()
-      .filter((s) => s.config.id !== agent.id && !s.loadError)
-      .map((s) => `- @${s.config.id} (${s.config.name} ${s.config.emoji}): ${s.config.job || "general"}${registry.hardDownReason(s.config.id) ? " [DOWN]" : ""}`);
-    blocks.push(
-      "You're the host. If the ask is clearly another agent's job, say so in one short line and hand off:",
-      '{"type":"handoff","to":"<agent id>","task":"<what they should do, in one or two sentences>"}',
-      "The crew:",
-      ...(roster.length ? roster : ["(nobody else yet)"]),
-      "Only hand off when it really is their turf; otherwise answer yourself.",
-    );
+    // Rule 8: Comet can only hand off to agents who are in this chat.
+    const others = registry.list().filter((s) => s.config.id !== agent.id && !s.loadError);
+    const inChat = (id: string) => !chat || chat.members.includes(id);
+    const line = (s: (typeof others)[number]) =>
+      `- @${s.config.id} (${s.config.name} ${s.config.emoji}): ${s.config.job || "general"}${registry.hardDownReason(s.config.id) ? " [DOWN]" : ""}`;
+    const here = others.filter((s) => inChat(s.config.id)).map(line);
+    const away = others.filter((s) => !inChat(s.config.id)).map(line);
+    if (here.length) {
+      blocks.push(
+        "You're the host. If the ask is clearly the job of another agent in this chat, say so in one short line and hand off:",
+        '{"type":"handoff","to":"<agent id>","task":"<what they should do, in one or two sentences>"}',
+        "In this chat:",
+        ...here,
+        "Only hand off when it really is their turf; otherwise answer yourself.",
+      );
+    } else {
+      blocks.push("You're the host, but nobody else is in this chat, so you can't hand off here.");
+    }
+    if (away.length) {
+      blocks.push(
+        `Not in this chat (you can't hand off to them; if one should do it, say so in one line and tell ${who} to add them in the chat's details):`,
+        ...away,
+      );
+    }
   }
   blocks.push('To remember something useful about this job for next time: {"type":"note","text":"..."}');
   lines.push(
