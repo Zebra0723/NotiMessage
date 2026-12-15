@@ -72,13 +72,18 @@ struct ChatView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 2) {
+                // A plain VStack, not a lazy one: messages load 60 at a time, and exact row heights keep the
+                // transcript from jumping while a bubble animates in (a lazy stack re-estimates the rows above).
+                VStack(spacing: 2) {
                     if store.hasMore[chat.id] == true {
-                        ProgressView()
-                            .controlSize(.small)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
-                            .onAppear { loadOlder() }
+                        // Lazy on its own, so it only "appears" (and loads older messages) when scrolled to.
+                        LazyVStack {
+                            ProgressView()
+                                .controlSize(.small)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                                .onAppear { loadOlder() }
+                        }
                     }
                     ForEach(items) { item in
                         switch item {
