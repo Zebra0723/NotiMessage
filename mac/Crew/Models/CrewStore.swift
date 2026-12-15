@@ -169,6 +169,7 @@ final class CrewStore {
         switch ev {
         case .message(let m):
             let isNew = !(messages[m.chatId]?.contains { $0.id == m.id } ?? false)
+            DebugLog.write("message \(m.id) from \(m.sender) new=\(isNew) selected=\(m.chatId == selectedChatId) loaded=\(messages[m.chatId] != nil)")
             if isNew && m.chatId == selectedChatId {
                 // Replies pop in; my own messages sent from elsewhere (a notification reply, the
                 // API) rise like ones typed here.
@@ -182,6 +183,7 @@ final class CrewStore {
         case .messageUpdated(let m):
             upsert(m)
         case .typing(let chatId, let agentId, let on):
+            DebugLog.write("typing \(agentId) \(on)")
             var set = typing[chatId] ?? []
             if on { set.insert(agentId) } else { set.remove(agentId) }
             typing[chatId] = set
@@ -300,11 +302,13 @@ final class CrewStore {
 
     func flightTarget(_ id: String, _ rect: CGRect) {
         guard flight?.messageId == id, flightTo != rect else { return }
+        DebugLog.write("target \(rect)")
         flightTo = rect
     }
 
     func flightLanded(_ id: String) {
         guard flight?.messageId == id else { return }
+        DebugLog.write("landed \(id), replaying \(heldForFlight.count)")
         flight = nil
         flightTo = nil
         // What waited for the landing goes in now, on the next turn of the run loop, so it animates
@@ -323,11 +327,11 @@ final class CrewStore {
     private func holdForFlight(_ ev: ServerEvent) -> Bool {
         guard let f = flight else { return false }
         switch ev {
-        case .typing(let chatId, _, _) where chatId == f.chatId:
-            break
+        case .typing(let chatId, let agentId, let on) where chatId == f.chatId:
+            DebugLog.write("held typing \(agentId) \(on)")
         case .message(let m) where m.chatId == f.chatId && m.id != f.messageId
             && !(messages[m.chatId]?.contains { $0.id == m.id } ?? false):
-            break
+            DebugLog.write("held message \(m.id) from \(m.sender)")
         default:
             return false
         }
@@ -351,6 +355,7 @@ final class CrewStore {
         if let from = flyFrom, from.width > 0, attachments.isEmpty, !text.isJumboEmoji {
             flightTo = nil
             flight = SendFlight(messageId: clientId, chatId: chatId, text: text, from: from)
+            DebugLog.write("flight \(clientId) from \(from)")
             // Never leave a bubble hidden, whatever happens to the flight.
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(2))
@@ -603,5 +608,22 @@ extension NSImage {
         ctx.draw(cg, in: CGRect(x: 0, y: 0, width: ow, height: oh))
         guard let scaled = ctx.makeImage() else { return nil }
         return NSBitmapImageRep(cgImage: scaled).representation(using: .jpeg, properties: [.compressionFactor: 0.85])
+    }
+}
+
+/// A trace of the send animation and scrolling, for the CI screen recording only: off unless the app is
+/// launched with `-DebugLog <file>`. Writes nothing from messages but ids, senders and flags.
+enum DebugLog {
+    private static let handle: FileHandle? = {
+        guard let path = UserDefaults.standard.string(forKey: "DebugLog"), !path.isEmpty else { return nil }
+        FileManager.default.createFile(atPath: path, contents: nil)
+        return FileHandle(forWritingAtPath: path)
+    }()
+    private static let start = Date()
+
+    static func write(_ line: @autoclosure () -> String) {
+        guard let handle else { return }
+        let t = String(format: "%7.3f", Date().timeIntervalSince(start))
+        handle.write(Data("\(t) \(line())\n".utf8))
     }
 }

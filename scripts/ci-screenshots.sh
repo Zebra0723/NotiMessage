@@ -35,7 +35,8 @@ quit_app() {
   for _ in $(seq 1 30); do curl -sf "$BASE/health" >/dev/null || break; sleep 0.5; done
 }
 
-launch
+DEBUG_LOG="$OUT/debug.log"
+launch -DebugLog "$DEBUG_LOG"
 GROUP="$(api GET /chats | jq -r '.[] | select(.title == "The Crew") | .id' | head -1)"
 echo "group chat: $GROUP"
 
@@ -82,6 +83,12 @@ sleep 0.5
 LAST="$(api GET "/chats/$GROUP/messages?limit=5" | jq -r '[.[] | select(.sender == "me")] | last | .text')"
 if [ "$LAST" = "$LINE" ]; then echo "typed it"; else echo "typing not allowed here; sending through the API"; say "$GROUP" "$LINE" >/dev/null; fi
 wait $REC && echo "captured video"
+sleep 2
+screencapture -x "$OUT/crew-after.png" && echo "captured after"
+echo "last messages in the group (sender id):"
+api GET "/chats/$GROUP/messages?limit=4" | jq -r '.[] | "  \(.sender) \(.id)"'
+echo "app trace around the send:"
+tail -40 "$DEBUG_LOG" 2>/dev/null | sed 's/^/  /'
 
 # Dark mode: a DM with Comet, made the most recent chat so it opens on relaunch.
 DM="$(api POST /chats '{"kind":"dm","members":["comet"]}' | jq -r .id)"

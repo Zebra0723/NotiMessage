@@ -130,6 +130,7 @@ struct ChatView: View {
                 // Only flips when you cross the line, so this costs nothing while scrolling.
                 g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom >= g.contentSize.height - 80
             } action: { _, near in
+                DebugLog.write("nearBottom \(near)")
                 nearBottom = near
             }
             .scrollEdgeEffectStyle(.soft, for: .all)
@@ -144,6 +145,7 @@ struct ChatView: View {
                 ComposerView(chat: chat, attachments: $attachments)
             }
             .onChange(of: messages.last?.id) { _, _ in
+                DebugLog.write("last changed mine=\(messages.last?.isMine == true) nearBottom=\(nearBottom)")
                 if messages.last?.isMine == true {
                     // Sending always brings you to the bottom, even if you'd scrolled up.
                     withAnimation(.bubbleSend) { position.scrollTo(edge: .bottom) }
@@ -153,6 +155,7 @@ struct ChatView: View {
                 }
             }
             .onChange(of: typingAgents.isEmpty) { _, idle in
+                DebugLog.write("typing idle=\(idle) nearBottom=\(nearBottom)")
                 guard !idle, nearBottom else { return }
                 withAnimation(.bubbleReceive) { proxy.scrollTo(ChatSpace.bottom, anchor: .bottom) }
             }
