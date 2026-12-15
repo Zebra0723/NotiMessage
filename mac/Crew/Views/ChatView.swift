@@ -104,7 +104,8 @@ struct ChatView: View {
                                         .padding(.horizontal, -6)
                                 )
                                 .id(m.id)
-                                .transition(.bubble(mine: m.isMine))
+                                // One flying in from the compose field brings its own animation.
+                                .transition(store.flight?.messageId == m.id ? .identity : .bubble(mine: m.isMine))
                         }
                     }
                     ForEach(typingAgents) { a in
@@ -155,6 +156,8 @@ struct ChatView: View {
                 }
             }
         }
+        .overlay(alignment: .topLeading) { flightOverlay }
+        .coordinateSpace(.named(ChatSpace.name))
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
             PendingAttachment.load(from: providers) { attachments.append($0) }
         }
@@ -184,6 +187,15 @@ struct ChatView: View {
     }
 
     // MARK: pieces
+
+    /// The message I just sent, flying from the compose field into its bubble.
+    @ViewBuilder private var flightOverlay: some View {
+        if let f = store.flight, f.chatId == chat.id {
+            FlyingBubble(flight: f, to: store.flightTo) { store.flightLanded(f.messageId) }
+                .id(f.messageId)
+                .transition(.identity)
+        }
+    }
 
     private var emptyState: some View {
         VStack(spacing: 8) {

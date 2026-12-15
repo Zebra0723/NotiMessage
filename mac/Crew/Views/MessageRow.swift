@@ -17,6 +17,8 @@ struct MessageRow: View {
     private var agent: Agent { store.agent(message.sender) }
     private var mine: Bool { message.isMine }
     private var failed: Bool { message.localState == "failed" }
+    /// My message that's still flying in from the compose field: hidden until the flying copy lands on it.
+    private var flying: Bool { store.flight?.messageId == message.id }
     /// Messages shows avatars and names in group conversations only.
     private var showsAvatars: Bool { !chat.isDM }
     private var tailGutter: CGFloat { BubbleMetrics.tail }
@@ -70,6 +72,7 @@ struct MessageRow: View {
                     .frame(width: BubbleMetrics.avatar, height: BubbleMetrics.avatar)
                 }
                 content
+                    .opacity(flying ? 0 : 1)
                 if !mine {
                     hoverActions
                     Spacer(minLength: 80)
@@ -81,6 +84,8 @@ struct MessageRow: View {
                     .foregroundStyle(failed ? Color(nsColor: .systemRed) : .secondary)
                     .padding(.trailing, tailGutter + 4)
                     .padding(.top, 1)
+                    .opacity(flying ? 0 : 1)
+                    .animation(.easeIn(duration: 0.25), value: flying)
                     .transition(.opacity)
                     .contentTransition(.opacity)
             }
@@ -129,6 +134,10 @@ struct MessageRow: View {
                 .padding(.trailing, mine ? 12 + tailGutter : 12)
                 .background(MessageBubbleShape(mine: mine, tail: lastInRun).fill(mine ? Color.myBubble : Color.theirBubble))
                 .contentShape(MessageBubbleShape(mine: mine, tail: lastInRun))
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChatSpace.name)) } action: { rect in
+                    // Tells a message flying in from the compose field where to land.
+                    if mine { store.flightTarget(message.id, rect) }
+                }
                 .overlay(alignment: mine ? .topLeading : .topTrailing) { reactionsBadge }
                 .help(message.date.formatted(date: .complete, time: .shortened))
                 .contextMenu { menu }

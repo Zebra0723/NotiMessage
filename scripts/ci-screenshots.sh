@@ -58,11 +58,29 @@ if [ -n "$PID" ]; then
   awk '/Call graph:/{f=1} f' "$OUT/sample.txt" 2>/dev/null | head -70 | cut -c1-170
 fi
 
-# A few seconds of video around one send, to see the bubble rise and the reply pop in.
-screencapture -x -v -V 7 "$OUT/crew-send.mov" &
+# A few seconds of video around one send, to see the message fly out of the compose field and the reply
+# pop in. Typed for real, with keystrokes, if this machine allows it; otherwise sent through the API.
+LINE="@comet are we all set for tonight?"
+screencapture -x -v -V 8 "$OUT/crew-send.mov" &
 REC=$!
-sleep 2
-say "$GROUP" "@comet are we all set for tonight?" >/dev/null
+sleep 1.5
+osascript - "$LINE" >/dev/null 2>&1 <<'OSA' &
+on run argv
+  tell application "NotiMessage" to activate
+  delay 0.4
+  tell application "System Events"
+    keystroke (item 1 of argv)
+    delay 0.5
+    key code 36
+  end tell
+end run
+OSA
+OSA_PID=$!
+( sleep 8; kill "$OSA_PID" 2>/dev/null ) &
+wait "$OSA_PID" 2>/dev/null
+sleep 0.5
+LAST="$(api GET "/chats/$GROUP/messages?limit=5" | jq -r '[.[] | select(.sender == "me")] | last | .text')"
+if [ "$LAST" = "$LINE" ]; then echo "typed it"; else echo "typing not allowed here; sending through the API"; say "$GROUP" "$LINE" >/dev/null; fi
 wait $REC && echo "captured video"
 
 # Dark mode: a DM with Comet, made the most recent chat so it opens on relaunch.

@@ -98,6 +98,85 @@ extension AnyTransition {
     }
 }
 
+/// One conversation's coordinate space (transcript, header and compose field together), so a sent
+/// message can fly from the compose field to its place in the transcript.
+enum ChatSpace {
+    static let name = "chat"
+}
+
+/// A message I just sent, on its way from the compose field to its bubble.
+struct SendFlight: Equatable {
+    let messageId: String
+    let chatId: String
+    let text: String
+    /// Where the typed text was in the compose field, in `ChatSpace`.
+    let from: CGRect
+}
+
+/// The iMessage send. The text lifts off exactly where you typed it and turns into a blue bubble with
+/// a tail as it flies up and across into place, while the transcript slides up to make room. Drawn over
+/// the conversation; the real bubble stays hidden underneath until this one lands on it.
+struct FlyingBubble: View {
+    let flight: SendFlight
+    /// The real bubble's frame in `ChatSpace`, or nil until it's laid out.
+    let to: CGRect?
+    var landed: () -> Void
+
+    @State private var flown = false
+
+    private let padLeading: CGFloat = 12
+    private let padTrailing: CGFloat = 12 + BubbleMetrics.tail
+    private let padVertical: CGFloat = 7
+
+    /// Where it starts: the bubble's own size, placed so its text sits on the text you typed.
+    private var start: CGRect {
+        let size = to?.size ?? CGSize(width: flight.from.width + padLeading + padTrailing,
+                                      height: flight.from.height + 2 * padVertical)
+        return CGRect(x: flight.from.minX - padLeading, y: flight.from.minY - padVertical,
+                      width: size.width, height: size.height)
+    }
+
+    var body: some View {
+        let r = flown ? (to ?? start) : start
+        // Laid out at the width it will have in the bubble for the whole trip, so it never rewraps.
+        let textWidth = (to.map { $0.width - padLeading - padTrailing } ?? flight.from.width) + 1
+        MessageBubbleShape(mine: true, tail: true)
+            .fill(Color.myBubble.opacity(flown ? 1 : 0))
+            .frame(width: r.width, height: r.height)
+            .overlay(alignment: .topLeading) {
+                MarkdownText(text: flight.text, isMine: true)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(flown ? Color.white : Color.primary)
+                    .frame(width: max(textWidth, 1), alignment: .leading)
+                    .padding(.top, padVertical)
+                    .padding(.leading, padLeading)
+            }
+            .position(x: r.midX, y: r.midY)
+            .allowsHitTesting(false)
+            .onChange(of: to) { old, new in
+                // Take off once we know where the bubble is; if it moves (the transcript is still
+                // scrolling), keep heading for it.
+                if old == nil, new != nil {
+                    withAnimation(.bubbleSend, completionCriteria: .logicallyComplete) {
+                        flown = true
+                    } completion: {
+                        landed()
+                    }
+                }
+            }
+            .animation(flown ? .bubbleSend : nil, value: to)
+            .onAppear {
+                if to != nil {
+                    withAnimation(.bubbleSend, completionCriteria: .logicallyComplete) {
+                        flown = true
+                    } completion: {
+                        landed()
+                    }
+                }
+            }
+    }
+}
+
 extension String {
     /// One to three emoji and nothing else: shown big, without a bubble, like Messages.
     var isJumboEmoji: Bool {

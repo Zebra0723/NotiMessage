@@ -281,20 +281,37 @@ final class CrewStore {
         for c in chats where c.unread > 0 { markRead(c.id) }
     }
 
-    /// Show my bubble straight away (it rises out of the compose field), then deliver it. The engine
-    /// keeps the id I made up, so its echo replaces the bubble instead of adding a second one.
-    @discardableResult
-    func send(chatId: String, text: String, attachments: [PendingAttachment]) async -> Bool {
+    /// Show my bubble straight away, then deliver it. With `flyFrom` (where the typed text sits in the
+    /// compose field), the text flies from there into its bubble, like iMessage. The engine keeps the id I
+    /// made up, so its echo replaces the bubble instead of adding a second one.
+    func send(chatId: String, text: String, attachments: [PendingAttachment], flyFrom: CGRect? = nil) {
         let replyTo = replyingTo[chatId]?.id
         replyingTo[chatId] = nil
         drafts[chatId] = nil
-        return await deliver(chatId: chatId, text: text, attachments: attachments, replyTo: replyTo)
+        deliver(chatId: chatId, text: text, attachments: attachments, replyTo: replyTo, flyFrom: flyFrom)
     }
 
-    private func deliver(chatId: String, text: String, attachments: [PendingAttachment], replyTo: String?) async -> Bool {
+    /// The message I just sent, on its way from the compose field to its bubble (ChatView draws it).
+    private(set) var flight: SendFlight?
+    /// Where that bubble is in the transcript, once it's laid out. Kept apart from `flight` so that
+    /// rows, which only check whether they're the one flying, don't redraw as it's measured.
+    private(set) var flightTo: CGRect?
+
+    func flightTarget(_ id: String, _ rect: CGRect) {
+        guard flight?.messageId == id, flightTo != rect else { return }
+        flightTo = rect
+    }
+
+    func flightLanded(_ id: String) {
+        guard flight?.messageId == id else { return }
+        flight = nil
+        flightTo = nil
+    }
+
+    private func deliver(chatId: String, text: String, attachments: [PendingAttachment], replyTo: String?, flyFrom: CGRect? = nil) {
         guard let api else {
             lastError = "Not connected to the engine."
-            return false
+            return
         }
         let clientId = "msg_c" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(24))
         var pending = Message(
@@ -304,33 +321,42 @@ final class CrewStore {
         )
         pendingImages[clientId] = attachments.compactMap(\.preview)
         if messages[chatId] == nil { messages[chatId] = [] }
+        if let from = flyFrom, from.width > 0, attachments.isEmpty, !text.isJumboEmoji {
+            flightTo = nil
+            flight = SendFlight(messageId: clientId, chatId: chatId, text: text, from: from)
+            // Never leave a bubble hidden, whatever happens to the flight.
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                self?.flightLanded(clientId)
+            }
+        }
         withAnimation(.bubbleSend) { upsert(pending) }
         if prefs.soundsOn { ChimeSynth.shared.playUI("send") }
-        do {
-            var ids: [String] = []
-            for a in attachments {
-                let ref: AttachmentRef = try await api.upload("POST", "/attachments", data: a.data, mime: a.mime, filename: a.filename)
-                ids.append(ref.id)
+        Task {
+            do {
+                var ids: [String] = []
+                for a in attachments {
+                    let ref: AttachmentRef = try await api.upload("POST", "/attachments", data: a.data, mime: a.mime, filename: a.filename)
+                    ids.append(ref.id)
+                }
+                var body: [String: Any] = ["text": text, "attachments": ids, "clientId": clientId]
+                if let replyTo { body["replyTo"] = replyTo }
+                let m: Message = try await api.send("POST", "/chats/\(chatId)/messages", json: body)
+                upsert(m)
+                pendingImages[clientId] = nil
+            } catch {
+                pending.localState = "failed"
+                failedSends[clientId] = (text, attachments, replyTo)
+                withAnimation(.snappy) { upsert(pending) }
+                lastError = "Couldn't send: \(error.localizedDescription)"
             }
-            var body: [String: Any] = ["text": text, "attachments": ids, "clientId": clientId]
-            if let replyTo { body["replyTo"] = replyTo }
-            let m: Message = try await api.send("POST", "/chats/\(chatId)/messages", json: body)
-            upsert(m)
-            pendingImages[clientId] = nil
-            return true
-        } catch {
-            pending.localState = "failed"
-            failedSends[clientId] = (text, attachments, replyTo)
-            withAnimation(.snappy) { upsert(pending) }
-            lastError = "Couldn't send: \(error.localizedDescription)"
-            return false
         }
     }
 
     func retrySend(_ m: Message) {
         guard let saved = failedSends.removeValue(forKey: m.id) else { return }
         discardFailed(m)
-        Task { _ = await deliver(chatId: m.chatId, text: saved.text, attachments: saved.attachments, replyTo: saved.replyTo) }
+        deliver(chatId: m.chatId, text: saved.text, attachments: saved.attachments, replyTo: saved.replyTo)
     }
 
     func discardFailed(_ m: Message) {
@@ -344,7 +370,7 @@ final class CrewStore {
         // Replying to an agent's notification in a group addresses that agent.
         var body = text
         if !c.isDM, agentId != "system", !text.contains("@") { body = "@\(agent(agentId).mentionHandle) \(text)" }
-        Task { _ = await send(chatId: chatId, text: body, attachments: []) }
+        send(chatId: chatId, text: body, attachments: [])
     }
 
     func toggleReaction(_ m: Message, _ emoji: String) {

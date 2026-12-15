@@ -87,6 +87,9 @@ struct ComposerView: View {
         !suggestions.isEmpty || store.replyingTo[chat.id] != nil || !attachments.isEmpty || looksSecret || nobodyMentioned
     }
 
+    /// The typed text's frame, in the conversation's coordinate space.
+    @State private var textFrame: CGRect = .zero
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if hasAccessory {
@@ -155,6 +158,8 @@ struct ComposerView: View {
                 .textFieldStyle(.plain)
                 .font(.system(size: 13.5))
                 .lineLimit(1...10)
+                // Where the typed text sits, so a sent message can fly from here into its bubble.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ChatSpace.name)) } action: { textFrame = $0 }
                 .focused($focused)
                 .padding(.vertical, 8)
                 .onSubmit(submit)
@@ -239,10 +244,12 @@ struct ComposerView: View {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard canSend else { return }
         let atts = attachments
+        // Hand over the text and where it was before clearing the field, so the flying copy
+        // appears in the same frame the field empties.
+        store.send(chatId: chat.id, text: trimmed, attachments: atts, flyFrom: atts.isEmpty ? textFrame : nil)
         text = ""
         attachments = []
         focused = true
-        Task { _ = await store.send(chatId: chat.id, text: trimmed, attachments: atts) }
     }
 
     private var suggestionList: some View {
