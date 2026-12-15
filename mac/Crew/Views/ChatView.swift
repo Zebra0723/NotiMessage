@@ -126,6 +126,12 @@ struct ChatView: View {
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onScrollGeometryChange(for: Int.self) { g in
+                // Trace only: how far the visible bottom is from the end of the transcript, in points.
+                Int(g.contentSize.height - (g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom))
+            } action: { _, gap in
+                DebugLog.write("gap \(gap)")
+            }
             .onScrollGeometryChange(for: Bool.self) { g in
                 // Only flips when you cross the line, so this costs nothing while scrolling.
                 g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom >= g.contentSize.height - 80
@@ -145,7 +151,7 @@ struct ChatView: View {
                 ComposerView(chat: chat, attachments: $attachments)
             }
             .onChange(of: messages.last?.id) { _, _ in
-                DebugLog.write("last changed mine=\(messages.last?.isMine == true) nearBottom=\(nearBottom)")
+                DebugLog.write("last changed mine=\(messages.last?.isMine == true) nearBottom=\(nearBottom) edge=\(String(describing: position.edge)) byUser=\(position.isPositionedByUser) rows=\(messages.count)")
                 if messages.last?.isMine == true {
                     // Sending always brings you to the bottom, even if you'd scrolled up.
                     withAnimation(.bubbleSend) { position.scrollTo(edge: .bottom) }

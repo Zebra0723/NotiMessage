@@ -35,7 +35,7 @@ quit_app() {
   for _ in $(seq 1 30); do curl -sf "$BASE/health" >/dev/null || break; sleep 0.5; done
 }
 
-DEBUG_LOG="$OUT/debug.log"
+DEBUG_LOG="$(cd "$OUT" && pwd)/debug.log" # absolute: the app runs from /
 launch -DebugLog "$DEBUG_LOG"
 GROUP="$(api GET /chats | jq -r '.[] | select(.title == "The Crew") | .id' | head -1)"
 echo "group chat: $GROUP"
@@ -88,7 +88,8 @@ screencapture -x "$OUT/crew-after.png" && echo "captured after"
 echo "last messages in the group (sender id):"
 api GET "/chats/$GROUP/messages?limit=4" | jq -r '.[] | "  \(.sender) \(.id)"'
 echo "app trace around the send:"
-tail -40 "$DEBUG_LOG" 2>/dev/null | sed 's/^/  /'
+sed -n '/ flight /,$p' "$DEBUG_LOG" 2>/dev/null | head -90 | sed 's/^/  /'
+echo "(trace lines in all: $(wc -l < "$DEBUG_LOG" 2>/dev/null || echo none))"
 
 # Dark mode: a DM with Comet, made the most recent chat so it opens on relaunch.
 DM="$(api POST /chats '{"kind":"dm","members":["comet"]}' | jq -r .id)"
