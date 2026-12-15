@@ -116,64 +116,77 @@ struct SendFlight: Equatable {
 /// The iMessage send. The text lifts off exactly where you typed it and turns into a blue bubble with
 /// a tail as it flies up and across into place, while the transcript slides up to make room. Drawn over
 /// the conversation; the real bubble stays hidden underneath until this one lands on it.
+///
+/// The bubble is laid out once, at its final size, and moved as one piece with an offset, so the text
+/// can never drift from its bubble on the way.
 struct FlyingBubble: View {
     let flight: SendFlight
     /// The real bubble's frame in `ChatSpace`, or nil until it's laid out.
     let to: CGRect?
     var landed: () -> Void
 
-    @State private var flown = false
+    /// Where it's flying: the real bubble, once the transcript has made room for it.
+    @State private var target: CGRect?
+    @State private var latest: CGRect?
+    @State private var moved = false
+    @State private var blue = false
 
     private let padLeading: CGFloat = 12
     private let padTrailing: CGFloat = 12 + BubbleMetrics.tail
     private let padVertical: CGFloat = 7
 
-    /// Where it starts: the bubble's own size, placed so its text sits on the text you typed.
-    private var start: CGRect {
-        let size = to?.size ?? CGSize(width: flight.from.width + padLeading + padTrailing,
-                                      height: flight.from.height + 2 * padVertical)
-        return CGRect(x: flight.from.minX - padLeading, y: flight.from.minY - padVertical,
-                      width: size.width, height: size.height)
-    }
-
     var body: some View {
-        let r = flown ? (to ?? start) : start
-        // Laid out at the width it will have in the bubble for the whole trip, so it never rewraps.
-        let textWidth = (to.map { $0.width - padLeading - padTrailing } ?? flight.from.width) + 1
-        MessageBubbleShape(mine: true, tail: true)
-            .fill(Color.myBubble.opacity(flown ? 1 : 0))
-            .frame(width: r.width, height: r.height)
-            .overlay(alignment: .topLeading) {
+        Group {
+            if let target {
+                // Starts with its text exactly on the text you typed.
+                let dx = flight.from.minX - padLeading - target.minX
+                let dy = flight.from.minY - padVertical - target.minY
+                MessageBubbleShape(mine: true, tail: true)
+                    .fill(Color.myBubble.opacity(blue ? 1 : 0))
+                    .overlay(alignment: .topLeading) {
+                        MarkdownText(text: flight.text, isMine: true)
+                            .font(.system(size: 13.5))
+                            .foregroundStyle(blue ? Color.white : Color.primary)
+                            .frame(width: max(target.width - padLeading - padTrailing + 1, 1), alignment: .leading)
+                            .padding(.top, padVertical)
+                            .padding(.leading, padLeading)
+                    }
+                    .frame(width: target.width, height: target.height)
+                    .offset(x: moved ? 0 : dx, y: moved ? 0 : dy)
+                    .position(x: target.midX, y: target.midY)
+                    .onAppear(perform: takeOff)
+            } else {
+                // Until the bubble is laid out: the text, still where you typed it.
                 MarkdownText(text: flight.text, isMine: true)
                     .font(.system(size: 13.5))
-                    .foregroundStyle(flown ? Color.white : Color.primary)
-                    .frame(width: max(textWidth, 1), alignment: .leading)
-                    .padding(.top, padVertical)
-                    .padding(.leading, padLeading)
+                    .foregroundStyle(Color.primary)
+                    .frame(width: max(flight.from.width, 1), height: max(flight.from.height, 1), alignment: .topLeading)
+                    .position(x: flight.from.midX, y: flight.from.midY)
             }
-            .position(x: r.midX, y: r.midY)
-            .allowsHitTesting(false)
-            .onChange(of: to) { old, new in
-                // Take off once we know where the bubble is; if it moves (the transcript is still
-                // scrolling), keep heading for it.
-                if old == nil, new != nil {
-                    withAnimation(.bubbleSend, completionCriteria: .logicallyComplete) {
-                        flown = true
-                    } completion: {
-                        landed()
-                    }
+        }
+        .allowsHitTesting(false)
+        .onChange(of: to, initial: true) { _, new in
+            latest = new
+            if let target, let new, new != target {
+                // The bubble moved while in flight (a typing indicator appeared under it): follow it.
+                withAnimation(.bubbleSend) { self.target = new }
+            } else if target == nil, new != nil {
+                // Give the transcript a moment to scroll the new bubble into place, then go.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(40))
+                    if self.target == nil { self.target = latest }
                 }
             }
-            .animation(flown ? .bubbleSend : nil, value: to)
-            .onAppear {
-                if to != nil {
-                    withAnimation(.bubbleSend, completionCriteria: .logicallyComplete) {
-                        flown = true
-                    } completion: {
-                        landed()
-                    }
-                }
-            }
+        }
+    }
+
+    private func takeOff() {
+        withAnimation(.easeOut(duration: 0.2)) { blue = true }
+        withAnimation(.bubbleSend, completionCriteria: .logicallyComplete) {
+            moved = true
+        } completion: {
+            landed()
+        }
     }
 }
 
