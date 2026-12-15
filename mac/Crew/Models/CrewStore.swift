@@ -312,11 +312,16 @@ final class CrewStore {
         flight = nil
         flightTo = nil
         // What waited for the landing goes in now, on the next turn of the run loop, so it animates
-        // on its own and the swap from the flying copy to the real bubble stays instant.
-        let held = heldForFlight
-        heldForFlight = []
-        guard !held.isEmpty else { return }
-        Task { @MainActor [weak self] in held.forEach { self?.handle($0) } }
+        // on its own and the swap from the flying copy to the real bubble stays instant. Anything that
+        // arrives before then queues behind it (see holdForFlight), so "stopped typing" can't overtake
+        // "started typing".
+        guard !heldForFlight.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let held = heldForFlight
+            heldForFlight = []
+            held.forEach(handle)
+        }
     }
 
     /// Events that arrived while my message was flying in, and would have pushed the transcript up
@@ -325,7 +330,13 @@ final class CrewStore {
     @ObservationIgnored private var heldForFlight: [ServerEvent] = []
 
     private func holdForFlight(_ ev: ServerEvent) -> Bool {
-        guard let f = flight else { return false }
+        guard let f = flight else {
+            // Landed, with held events not yet replayed: keep the order.
+            if heldForFlight.isEmpty { return false }
+            heldForFlight.append(ev)
+            DebugLog.write("queued behind the landing")
+            return true
+        }
         switch ev {
         case .typing(let chatId, let agentId, let on) where chatId == f.chatId:
             DebugLog.write("held typing \(agentId) \(on)")

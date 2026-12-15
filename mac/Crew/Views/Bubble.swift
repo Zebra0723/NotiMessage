@@ -157,12 +157,17 @@ struct FlyingBubble: View {
                     .position(x: target.midX, y: target.midY)
                     .onAppear(perform: takeOff)
             } else {
-                // Until the bubble is laid out: the text, still where you typed it.
+                // Until the transcript has made room (a few frames): already a bubble, right where you typed.
                 MarkdownText(text: flight.text, isMine: true)
                     .font(.system(size: 13.5))
-                    .foregroundStyle(Color.primary)
-                    .frame(width: max(flight.from.width, 1), height: max(flight.from.height, 1), alignment: .topLeading)
-                    .position(x: flight.from.midX, y: flight.from.midY)
+                    .foregroundStyle(Color.white)
+                    .padding(.vertical, padVertical)
+                    .padding(.leading, padLeading)
+                    .padding(.trailing, padTrailing)
+                    .background(MessageBubbleShape(mine: true, tail: true).fill(Color.myBubble))
+                    .frame(width: max(flight.from.width, 1) + padLeading + padTrailing, alignment: .topLeading)
+                    .offset(x: flight.from.minX - padLeading, y: flight.from.minY - padVertical)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
         .allowsHitTesting(false)
