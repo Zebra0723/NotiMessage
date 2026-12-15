@@ -165,6 +165,7 @@ final class CrewStore {
     // MARK: events
 
     private func handle(_ ev: ServerEvent) {
+        if holdForFlight(ev) { return }
         switch ev {
         case .message(let m):
             let isNew = !(messages[m.chatId]?.contains { $0.id == m.id } ?? false)
@@ -306,6 +307,32 @@ final class CrewStore {
         guard flight?.messageId == id else { return }
         flight = nil
         flightTo = nil
+        // What waited for the landing goes in now, on the next turn of the run loop, so it animates
+        // on its own and the swap from the flying copy to the real bubble stays instant.
+        let held = heldForFlight
+        heldForFlight = []
+        guard !held.isEmpty else { return }
+        Task { @MainActor [weak self] in held.forEach { self?.handle($0) } }
+    }
+
+    /// Events that arrived while my message was flying in, and would have pushed the transcript up
+    /// under it (an agent starting to type, a reply). Messages does the same: the dots wait for your
+    /// bubble to land. A flight lasts about half a second, and never more than two.
+    @ObservationIgnored private var heldForFlight: [ServerEvent] = []
+
+    private func holdForFlight(_ ev: ServerEvent) -> Bool {
+        guard let f = flight else { return false }
+        switch ev {
+        case .typing(let chatId, _, _) where chatId == f.chatId:
+            break
+        case .message(let m) where m.chatId == f.chatId && m.id != f.messageId
+            && !(messages[m.chatId]?.contains { $0.id == m.id } ?? false):
+            break
+        default:
+            return false
+        }
+        heldForFlight.append(ev)
+        return true
     }
 
     private func deliver(chatId: String, text: String, attachments: [PendingAttachment], replyTo: String?, flyFrom: CGRect? = nil) {
