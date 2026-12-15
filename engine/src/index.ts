@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ACTIONS, PROVIDERS, agentReadiness } from "./actions";
 import { AgentRegistry } from "./agents";
 import { makeClaudeRunner, type ClaudeRunner } from "./claude";
-import { ENV_PATH, loadConfig, resolveBindHost, writeEnvKeys, type Config } from "./config";
+import { CREW_HOME, ENV_PATH, loadConfig, resolveBindHost, writeEnvKeys, type Config } from "./config";
 import { Crew } from "./crew";
 import { Store } from "./db";
 import { startServer, type CrewServer } from "./server";
@@ -79,6 +79,7 @@ export function main(): void {
     console.error(`crew: ${(e as Error).message}`);
     process.exit(1);
   }
+  if (CREW_HOME) engine.crew.welcomeIfNew();
   const pidFile = join(cfg.dataDir, "engine.pid");
   writeFileSync(pidFile, String(process.pid));
   console.log(`Crew engine ${cfg.demo ? "(DEMO mode: fake Claude, fake tmux) " : ""}listening on ${engine.http.url}`);

@@ -30,10 +30,11 @@ extension PendingAttachment {
                 }
             } else if p.canLoadObject(ofClass: NSImage.self) {
                 handled = true
+                let name = p.suggestedName ?? "photo"
                 _ = p.loadObject(ofClass: NSImage.self) { obj, _ in
                     guard let img = obj as? NSImage else { return }
                     Task { @MainActor in
-                        if let a = PendingAttachment.fromImage(img, name: p.suggestedName ?? "photo") { add(a) }
+                        if let a = PendingAttachment.fromImage(img, name: name) { add(a) }
                     }
                 }
             }

@@ -53,6 +53,21 @@ export class Crew {
     return this.store.messageDTO(m);
   }
 
+  /** First run of a fresh install: one group chat with everyone and a how-to note. Agents stay quiet. */
+  welcomeIfNew(): void {
+    if (this.store.listChats(true).length) return;
+    const members = this.agents.list().filter((s) => !s.loadError).map((s) => s.config.id);
+    if (!members.length) return;
+    const chat = this.createChat({ kind: "group", title: "The Crew", members });
+    const m = this.store.addMessage({
+      chatId: chat.id,
+      sender: "system",
+      kind: "system",
+      text: "Welcome to Crew! Agents only reply when you @mention them. Try “@comet what can you all do?”. Change anyone's photo, name and colour in Settings › Agents.",
+    });
+    this.emitMessage(m);
+  }
+
   private emitMessage(m: Message, updated = false): void {
     this.emit({ type: updated ? "message_updated" : "message", message: this.messageDTO(m) });
   }
