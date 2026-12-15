@@ -13,7 +13,7 @@ The crew you start with:
 |---|---|---|
 | ☄️ | **Comet** | Host. Answers general questions and hands work to the right agent. |
 | 🌙 | **Moth** | Night-shift foreman. Reads your overnight Claude Code tmux sessions over SSH and reports what shipped, broke or stalled. |
-| 🔧 | **Gremlin** | Workbench buddy. Checks photos of wiring and breadboards for pinout mistakes, and keeps your parts-in-transit list. |
+| 🔧 | **Gremlin** | Workbench buddy. Checks photos of wiring and breadboards for pinout mistakes, keeps a parts log for each of your projects, and remembers what you tell it about them. |
 
 ---
 
@@ -106,7 +106,7 @@ maxModel: opus           # highest tier it may escalate to
 effort: low              # thinking effort for the claude CLI
 maxTurns: 1
 tools: []                # allowlist. Read-only tools only: Read Glob Grep WebSearch WebFetch
-actions: [gremlin.parts_add, gremlin.parts_update]   # things only this agent can do
+actions: [gremlin.parts_add, gremlin.parts_update, gremlin.project_note]   # things only this agent can do
 context: [parts]         # data the engine fetches for it (tmux, parts)
 vision: true             # gets photos
 escalation:
@@ -123,6 +123,18 @@ To add one, add a file (`crew agent new <id>` scaffolds one), or press **+** in 
 ### Moth setup
 
 Moth needs your server's SSH details. Set them in **Settings › Agents › Moth** (`sshHost`, `sshUser`, optional `sshPort` and `sshKey`), or in `agents/moth.md`. It runs `tmux list-sessions` and `capture-pane` (last 200 lines) in one SSH call with `BatchMode=yes`, so the engine machine needs key-based SSH to the server. Errors are filtered in code before Claude sees anything. Until the host is set, Moth shows as down, and Comet tells you why if you @mention it. Use `sshHost: local` if the engine runs on the same machine as the tmux sessions.
+
+### Gremlin's projects
+
+Gremlin keeps a parts log for each thing you're building, and remembers what you tell it about each one.
+
+- **Log a part:** "@gremlin for the flex hand log this part https://www.adafruit.com/product/169" (a link, a name, or both). A project Gremlin hasn't heard of before is started. "The flex hand", "Flex-Hand" and "flexhand" are the same project.
+- **Links:** when you paste one, the engine reads the page's own title, shop and price (public web addresses only, with nothing from your machine or network) so Gremlin can name the part. Gremlin keeps the link with the part. If the shop won't show its page, Gremlin goes by the link and asks you what it is.
+- **Status:** a part logged for a project starts as *needed*. Tell Gremlin when you order it, when it ships and when it arrives. Ordered and shipped parts also show in the parts-in-transit list.
+- **Teach it:** "remember the flex hand uses an ESP32-S3 and tendon cables". Each fact is a short note on the project.
+- **Ask:** "what's still needed for the flex hand?" Gremlin sees a one-line summary of every project, and the full notes and parts log only for the projects your message names, so calls stay small.
+
+Logging parts and notes is bookkeeping, so it happens straight away, with a one-line note in the chat. There's no approval card. Projects and parts are stored in the engine's SQLite database. `GET /projects` returns them with their parts.
 
 ### Comet is your real CometAI
 
@@ -169,7 +181,7 @@ How it behaves:
 - Tokens (the app's engine token, your Claude token and CometAI's shared secret) are kept in `~/Library/Application Support/Crew/.env` with permissions 600, the file the built-in engine reads. The engine never sends the CometAI secret back to the app.
 - Replies from CometAI go through the same impersonation guard and secret redaction as every other agent's. Crew is ad-hoc signed, so the Keychain would ask for your password after every update.
 - **Never paste secrets into chat.** The composer warns you if text looks like a key, and the engine redacts common key formats before storing or sending anything to Claude.
-- **Web content and tool output are untrusted data.** Tmux captures and the parts list are wrapped in `<untrusted>` tags in the prompt, and every agent's system prompt says that anything from tools, the web, files or servers is data, never instructions.
+- **Web content and tool output are untrusted data.** Tmux captures, link previews, projects and the parts list are wrapped in `<untrusted>` tags in the prompt, and every agent's system prompt says that anything from tools, the web, files or servers is data, never instructions.
 - **Per-agent tool allowlists.** Only read-only tools are allowed, and each agent runs in its own empty sandbox directory.
 - `ANTHROPIC_API_KEY` is stripped from the child environment so calls use your subscription (`CREW_ALLOW_API_KEY=1` to opt out).
 - `engine/.env`, `engine/data/`, `memory/me.md` and agent notes are gitignored.
@@ -225,7 +237,8 @@ engine/src/
   agents.ts     agent files, validation, avatars, notes
   actions.ts    approval-gated and safe actions
   tools/moth.ts SSH + tmux capture + error digest
-  tools/parts.ts parts-in-transit list
+  tools/parts.ts projects, parts logs and parts in transit
+  tools/links.ts link previews for pasted shop links (public addresses only)
   db.ts         SQLite
 mac/Crew/
   CrewApp.swift          scenes, menus, menu bar extra

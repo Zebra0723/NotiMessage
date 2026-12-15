@@ -250,6 +250,12 @@ export function createApp(crew: Crew, cfg: Config) {
     return json({ parts, text: renderParts(parts) });
   });
 
+  // My projects with their parts logs and what Gremlin knows about each (read-only).
+  on("GET", "/projects", () => {
+    const projects = store.listProjects().map((p) => ({ ...p, parts: store.listProjectParts(p.id) }));
+    return json({ projects });
+  });
+
   async function handle(req: Request, url: URL): Promise<Response> {
     for (const r of routes) {
       if (r.method !== req.method) continue;

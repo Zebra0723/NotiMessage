@@ -85,6 +85,41 @@ function asStrings(v: unknown): string[] {
   return [];
 }
 
+/**
+ * Agent files from an earlier version of the starting crew: what they said, and what the current
+ * ones say. Only text that still matches the old default exactly is changed, so anything I edited
+ * myself stays as it is. Applied on load; the file itself changes the next time the agent is saved.
+ */
+const UPGRADES: Array<{ from: string; to: string; field: "job" | "persona" }> = [
+  {
+    field: "job",
+    from: "Workbench buddy: checks photos of wiring, breadboards and parts, and keeps my parts-in-transit list.",
+    to: "Workbench buddy: checks photos of wiring, breadboards and parts, and keeps a parts log for each of my projects.",
+  },
+  {
+    field: "persona",
+    from: `You also keep my parts-in-transit list (shown to you as "Parts in transit"). When I mention ordering, shipping or receiving parts, update it with the parts actions, then confirm in one line.`,
+    to: `You also keep my parts, project by project (shown to you as "Projects" and "Parts in transit"):
+- When I say something like "for the flex hand log this part <link or name>", log it in that project with gremlin.parts_add and "project". Use the link preview, if there is one, for a short part name, the shop and the price, and keep the link in "url". If you can't tell what the part is, log your best short name and ask me.
+- When I mention ordering, shipping or receiving parts, add or update them, with the project if I said which.
+- When I tell you about a project (what it is, what it's built around, a decision, a measurement, what's left), remember it with gremlin.project_note, one short fact per note. Use what you know about my projects when I ask about them.
+- Confirm in one short line. Never invent prices, part numbers or specs: leave out what you don't know.`,
+  },
+];
+
+export function upgradeAgent(cfg: AgentConfig): AgentConfig {
+  for (const u of UPGRADES) {
+    if (u.field === "job" && cfg.job === u.from) cfg.job = u.to;
+    if (u.field === "persona" && cfg.persona.includes(u.from)) cfg.persona = cfg.persona.replace(u.from, u.to);
+  }
+  // Whoever keeps parts can keep project notes too (added with projects).
+  if (cfg.actions.includes("gremlin.parts_add") && !cfg.actions.includes("gremlin.project_note")) {
+    cfg.actions = [...cfg.actions, "gremlin.project_note"];
+    if (!cfg.turf.includes("projects")) cfg.turf = [...cfg.turf, "projects"];
+  }
+  return cfg;
+}
+
 /** Turn whatever is in the file into a well-typed config (lenient; problems become warnings). */
 export function normalizeAgent(id: string, raw: Record<string, unknown>, persona: string, warnings: string[]): AgentConfig {
   const d = defaultAgent(id);
@@ -220,7 +255,7 @@ export class AgentRegistry {
         const raw = (Bun.YAML.parse(front) ?? {}) as Record<string, unknown>;
         if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("frontmatter must be a YAML map");
         const prev = this.agents.get(id);
-        next.set(id, { config: normalizeAgent(id, raw, body, warnings), file, warnings, runtimeError: prev?.runtimeError });
+        next.set(id, { config: upgradeAgent(normalizeAgent(id, raw, body, warnings)), file, warnings, runtimeError: prev?.runtimeError });
       } catch (e) {
         next.set(id, { config: defaultAgent(id), file, warnings, loadError: `can't read ${f}: ${(e as Error).message}` });
       }

@@ -60,6 +60,32 @@ function reply(): string {
     return `**Night shift report** 🌙\n- ✅ Shipped: ${by("shipped")}\n- 💥 Broke: ${by("broke")}\n- 💤 Stalled: ${by("stalled")}\n- 🏃 Still running: ${by("running")}\n\n(demo summary. With your real token, ${model} writes this from the digest)`;
   }
   if (agent === "gremlin") {
+    const said = handoff || marked;
+    const block = (o: unknown) => "\n```crew\n" + JSON.stringify(o) + "\n```";
+    // "for the flex hand log this part <link or name>"
+    const log = said.match(/^for (?:the |my )?(.+?),? (?:log|add) (?:this |a |the )?part:?\s+(.+)$/i);
+    if (log) {
+      const [, project, what] = log as unknown as [string, string, string];
+      const url = what.match(/https?:\/\/\S+/)?.[0];
+      const title = promptText.match(/^\s+title: (.+)$/m)?.[1];
+      const price = promptText.match(/^\s+price: (.+)$/m)?.[1];
+      const name = (url ? what.replace(url, "").trim() || title || `part from ${new URL(url).hostname}` : what).slice(0, 60);
+      const params: Record<string, string> = { name, project };
+      if (url) params.url = url;
+      if (price) params.price = price;
+      return `Logged for ${project} 📦` + block({ type: "action", action: "gremlin.parts_add", params, summary: "Log part" });
+    }
+    // "remember the flex hand uses mg90s servos"
+    const fact = said.match(/^(?:remember|note)(?: that)? (?:the |my )?(.+?) (uses|is|has|needs|runs on) (.+)$/i);
+    if (fact) {
+      const [, project, verb, rest] = fact as unknown as [string, string, string, string];
+      return `Got it 🧠` + block({ type: "action", action: "gremlin.project_note", params: { project, text: `${verb} ${rest}` } });
+    }
+    // "what's on the flex hand list?": read the parts log back from the context.
+    if (/what'?s on|parts for|list for/.test(ask)) {
+      const logLines = promptText.match(/Parts log:\n((?:- .*\n?)+)/)?.[1]?.trim();
+      return logLines ? `Here's the list 📋\n${logLines}` : "Nothing logged for that one yet.";
+    }
     if (/add .*part|ordered|on order/.test(ask)) {
       const name = ask.match(/(?:ordered|add)\s+(?:an?\s+|some\s+)?(.+?)(?:\s+from\s+(\w+))?(?:\s+to the (?:parts )?list)?[.!]?$/)?.[1] ?? "mystery part";
       return `Logged it 📦\n\`\`\`crew\n{"type":"action","action":"gremlin.parts_add","params":{"name":${JSON.stringify(name)}},"summary":"Add part"}\n\`\`\``;

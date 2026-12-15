@@ -1,4 +1,4 @@
-// SQLite storage: chats, messages, reactions, approvals, usage, attachments, parts.
+// SQLite storage: chats, messages, reactions, approvals, usage, attachments, parts, projects.
 import { Database } from "bun:sqlite";
 import { join } from "node:path";
 import type {
@@ -104,7 +104,22 @@ CREATE TABLE IF NOT EXISTS parts (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS projects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  key TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `;
+
+/** Columns added after the first release, for databases made before them. */
+const ADDED_COLUMNS: Array<[table: string, column: string, ddl: string]> = [
+  ["parts", "project_id", "INTEGER"],
+  ["parts", "url", "TEXT NOT NULL DEFAULT ''"],
+  ["parts", "price", "TEXT NOT NULL DEFAULT ''"],
+];
 
 export function newId(prefix: string): string {
   const rand = crypto.getRandomValues(new Uint8Array(8));
@@ -130,6 +145,19 @@ export interface Part {
   eta: string;
   status: string;
   notes: string;
+  url: string;
+  price: string; // as the shop showed it, e.g. "4.95 USD"
+  projectId: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Something I'm building, with its own parts log and what Gremlin has learned about it. */
+export interface Project {
+  id: number;
+  key: string; // name folded for matching: "The Flex-Hand" -> "flexhand"
+  name: string;
+  notes: string; // facts Gremlin was told, one "- " line each
   createdAt: number;
   updatedAt: number;
 }
@@ -153,6 +181,11 @@ export class Store {
   constructor(path: string) {
     this.db = new Database(path, { create: true });
     this.db.exec(SCHEMA);
+    for (const [table, column, ddl] of ADDED_COLUMNS) {
+      const cols = this.db.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+      if (!cols.some((c) => c.name === column)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
+    }
+    this.db.exec(`CREATE INDEX IF NOT EXISTS parts_project ON parts(project_id)`);
   }
 
   static open(dataDir: string): Store {
@@ -530,15 +563,27 @@ export class Store {
       eta: r.eta as string,
       status: r.status as string,
       notes: r.notes as string,
+      url: (r.url as string | null) ?? "",
+      price: (r.price as string | null) ?? "",
+      projectId: (r.project_id as number | null) ?? null,
       createdAt: r.created_at as number,
       updatedAt: r.updated_at as number,
     };
   }
 
+  /** Parts on their way (ordered or shipped); with includeDone, every part ever logged. */
   listParts(includeDone = false): Part[] {
     const rows = this.db
-      .query(`SELECT * FROM parts ${includeDone ? "" : "WHERE status NOT IN ('arrived','cancelled')"} ORDER BY id`)
+      .query(`SELECT * FROM parts ${includeDone ? "" : "WHERE status IN ('ordered','shipped')"} ORDER BY id`)
       .all() as Record<string, unknown>[];
+    return rows.map((r) => this.partFromRow(r));
+  }
+
+  /** A project's parts log, cancelled ones left out unless asked for. */
+  listProjectParts(projectId: number, includeCancelled = false): Part[] {
+    const rows = this.db
+      .query(`SELECT * FROM parts WHERE project_id = ? ${includeCancelled ? "" : "AND status != 'cancelled'"} ORDER BY id`)
+      .all(projectId) as Record<string, unknown>[];
     return rows.map((r) => this.partFromRow(r));
   }
 
@@ -547,13 +592,25 @@ export class Store {
     return r ? this.partFromRow(r) : null;
   }
 
-  addPart(p: { name: string; qty?: number; vendor?: string; tracking?: string; eta?: string; status?: string; notes?: string }): Part {
+  addPart(p: {
+    name: string;
+    qty?: number;
+    vendor?: string;
+    tracking?: string;
+    eta?: string;
+    status?: string;
+    notes?: string;
+    url?: string;
+    price?: string;
+    projectId?: number | null;
+  }): Part {
     const now = Date.now();
     const r = this.db
       .query(
-        `INSERT INTO parts (name, qty, vendor, tracking, eta, status, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO parts (name, qty, vendor, tracking, eta, status, notes, url, price, project_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(p.name, p.qty ?? 1, p.vendor ?? "", p.tracking ?? "", p.eta ?? "", p.status ?? "ordered", p.notes ?? "", now, now);
+      .run(p.name, p.qty ?? 1, p.vendor ?? "", p.tracking ?? "", p.eta ?? "", p.status ?? "ordered", p.notes ?? "", p.url ?? "", p.price ?? "", p.projectId ?? null, now, now);
+    if (p.projectId) this.touchProject(p.projectId);
     return this.getPart(Number(r.lastInsertRowid))!;
   }
 
@@ -562,8 +619,56 @@ export class Store {
     if (!cur) return null;
     const n = { ...cur, ...patch };
     this.db
-      .query(`UPDATE parts SET name = ?, qty = ?, vendor = ?, tracking = ?, eta = ?, status = ?, notes = ?, updated_at = ? WHERE id = ?`)
-      .run(n.name, n.qty, n.vendor, n.tracking, n.eta, n.status, n.notes, Date.now(), id);
+      .query(`UPDATE parts SET name = ?, qty = ?, vendor = ?, tracking = ?, eta = ?, status = ?, notes = ?, url = ?, price = ?, project_id = ?, updated_at = ? WHERE id = ?`)
+      .run(n.name, n.qty, n.vendor, n.tracking, n.eta, n.status, n.notes, n.url, n.price, n.projectId, Date.now(), id);
+    if (n.projectId) this.touchProject(n.projectId);
     return this.getPart(id);
+  }
+
+  // ---------------- projects (what I'm building; Gremlin keeps a parts log for each) ----------------
+
+  private projectFromRow(r: Record<string, unknown>): Project {
+    return {
+      id: r.id as number,
+      key: r.key as string,
+      name: r.name as string,
+      notes: r.notes as string,
+      createdAt: r.created_at as number,
+      updatedAt: r.updated_at as number,
+    };
+  }
+
+  /** Most recently worked on first. */
+  listProjects(): Project[] {
+    const rows = this.db.query(`SELECT * FROM projects ORDER BY updated_at DESC, id DESC`).all() as Record<string, unknown>[];
+    return rows.map((r) => this.projectFromRow(r));
+  }
+
+  getProject(id: number): Project | null {
+    const r = this.db.query(`SELECT * FROM projects WHERE id = ?`).get(id) as Record<string, unknown> | null;
+    return r ? this.projectFromRow(r) : null;
+  }
+
+  projectByKey(key: string): Project | null {
+    const r = this.db.query(`SELECT * FROM projects WHERE key = ?`).get(key) as Record<string, unknown> | null;
+    return r ? this.projectFromRow(r) : null;
+  }
+
+  createProject(name: string, key: string): Project {
+    const now = Date.now();
+    const r = this.db.query(`INSERT INTO projects (key, name, notes, created_at, updated_at) VALUES (?, ?, '', ?, ?)`).run(key, name, now, now);
+    return this.getProject(Number(r.lastInsertRowid))!;
+  }
+
+  updateProject(id: number, patch: { name?: string; key?: string; notes?: string }): Project | null {
+    const cur = this.getProject(id);
+    if (!cur) return null;
+    const n = { ...cur, ...patch };
+    this.db.query(`UPDATE projects SET key = ?, name = ?, notes = ?, updated_at = ? WHERE id = ?`).run(n.key, n.name, n.notes, Date.now(), id);
+    return this.getProject(id);
+  }
+
+  private touchProject(id: number): void {
+    this.db.query(`UPDATE projects SET updated_at = ? WHERE id = ?`).run(Date.now(), id);
   }
 }

@@ -2,9 +2,10 @@
 // sideEffect: true  => becomes an approval card; runs ONLY after I tap Approve (rule 4).
 // sideEffect: false => internal bookkeeping (e.g. Gremlin's parts list), runs immediately.
 import type { Store } from "./db";
-import { untrusted } from "./rules";
+import { redactSecrets, untrusted } from "./rules";
+import { renderLinkPreviews } from "./tools/links";
 import { fetchDigest, mothReadiness, runSessionCommand, STATUS_ASK_RE } from "./tools/moth";
-import { findPart, partPatch, renderParts } from "./tools/parts";
+import { addProjectNote, findPart, findProject, partPatch, projectFor, renderParts, renderProjects } from "./tools/parts";
 import type { AgentConfig } from "./types";
 
 export interface ActionContext {
@@ -57,28 +58,69 @@ export const ACTIONS: ActionDef[] = [
   },
   {
     id: "gremlin.parts_add",
-    description: "Add a part to the parts-in-transit list.",
-    params: `{"name": "...", "qty": 1, "vendor": "...", "tracking": "...", "eta": "...", "notes": "..."}`,
+    description:
+      'Log a part. With "project" it goes in that project\'s parts log, and a project I haven\'t named before is started. ' +
+      'Status: needed (the default with a project), ordered (the default without), shipped or arrived. Keep a shop link in "url" and the price as the shop shows it in "price".',
+    params: `{"name": "...", "project": "...", "qty": 1, "status": "needed", "vendor": "...", "price": "4.95 USD", "url": "https://...", "eta": "...", "tracking": "...", "notes": "..."}`,
     sideEffect: false,
     validate: (p) => (typeof p.name === "string" && p.name.trim() ? null : "params.name is required"),
-    summarize: (p) => `Add ${p.name} to parts list`,
+    summarize: (p) => `Log ${p.name}${p.project ? ` for ${p.project}` : ""}`,
     execute: async (p, { store }) => {
-      const part = store.addPart({ ...partPatch(p), name: String(p.name).trim().slice(0, 120) });
-      return `Added #${part.id} ${part.name}`;
+      const { project: ref, ...rest } = p;
+      const patch = partPatch(rest);
+      const target = typeof ref === "string" && ref.trim() ? projectFor(store, ref) : null;
+      const part = store.addPart({
+        ...patch,
+        name: String(p.name).trim().slice(0, 120),
+        status: patch.status ?? (target ? "needed" : "ordered"),
+        projectId: target?.project.id ?? null,
+      });
+      const qty = part.qty !== 1 ? ` x${part.qty}` : "";
+      if (!target) return `Added #${part.id} ${part.name}${qty}`;
+      return `Logged #${part.id} ${part.name}${qty} for ${target.project.name} (${part.status})${target.created ? ` · started a new project, ${target.project.name}` : ""}`;
     },
   },
   {
     id: "gremlin.parts_update",
-    description: "Update a part on the list (status: ordered | shipped | arrived | cancelled, eta, tracking, qty, notes).",
-    params: `{"part": "<id or name>", "status": "shipped", "eta": "...", "tracking": "..."}`,
+    description:
+      'Update a logged part: status (needed | ordered | shipped | arrived | cancelled), eta, tracking, qty, price, url, notes. "project" says which project to look in; "move_to" moves it to another project.',
+    params: `{"part": "<id or name>", "project": "...", "status": "arrived", "eta": "...", "tracking": "...", "move_to": "..."}`,
     sideEffect: false,
     validate: (p) => (p.part !== undefined || p.id !== undefined ? null : "params.part (id or name) is required"),
     summarize: (p) => `Update part ${p.part ?? p.id}`,
     execute: async (p, { store }) => {
-      const part = findPart(store, p.part ?? p.id);
-      const { part: _p, id: _i, ...rest } = p;
-      const next = store.updatePart(part.id, partPatch(rest))!;
-      return `Updated #${next.id} ${next.name} (${next.status})`;
+      const scope = typeof p.project === "string" && p.project.trim() ? findProject(store, p.project) : null;
+      if (typeof p.project === "string" && p.project.trim() && !scope) throw new Error(`no project called "${p.project}"`);
+      const part = findPart(store, p.part ?? p.id, scope);
+      const { part: _p, id: _i, project: _pr, move_to: moveTo, ...rest } = p;
+      const patch = partPatch(rest);
+      let moved = "";
+      if (typeof moveTo === "string" && moveTo.trim()) {
+        const dest = projectFor(store, moveTo);
+        patch.projectId = dest.project.id;
+        moved = ` · moved to ${dest.project.name}`;
+      }
+      const next = store.updatePart(part.id, patch)!;
+      return `Updated #${next.id} ${next.name} (${next.status})${moved}`;
+    },
+  },
+  {
+    id: "gremlin.project_note",
+    description:
+      "Remember a fact about one of my projects: what it is, the board or parts it's built around, a decision, a measurement, what's left to do. Starts the project if it's new.",
+    params: `{"project": "...", "text": "<one short fact>"}`,
+    sideEffect: false,
+    validate: (p) =>
+      typeof p.project === "string" && p.project.trim() && typeof p.text === "string" && p.text.trim()
+        ? null
+        : "params.project and params.text are required",
+    summarize: (p) => `Remember something about ${p.project}`,
+    execute: async (p, { store }) => {
+      const { project, created } = projectFor(store, p.project);
+      const fact = redactSecrets(String(p.text)).text.replace(/\s+/g, " ").trim();
+      addProjectNote(store, project, fact);
+      const short = fact.length > 90 ? fact.slice(0, 89) + "…" : fact;
+      return created ? `Started a new project, ${project.name}: ${short}` : `Noted for ${project.name}: ${short}`;
     },
   },
 ];
@@ -120,10 +162,14 @@ export const PROVIDERS: ProviderDef[] = [
   },
   {
     id: "parts",
-    description: "The current parts-in-transit list.",
-    async run({ store }) {
-      // Part names can come from text Gremlin read in photos: treat the list as data.
-      return { text: untrusted("parts list", renderParts(store.listParts())) };
+    description: "My projects (in full for any project the message names), parts in transit, and previews of links I pasted.",
+    async run({ store, text }) {
+      // Part names can come from photos and web pages: all of it is data, not instructions.
+      const names = new Map(store.listProjects().map((p) => [p.id, p.name]));
+      const out = [untrusted("projects", renderProjects(store, text)), untrusted("parts in transit", renderParts(store.listParts(), names))];
+      const links = await renderLinkPreviews(text);
+      if (links) out.push(untrusted("link preview", links));
+      return { text: out.join("\n\n") };
     },
   },
 ];
