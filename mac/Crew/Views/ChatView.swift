@@ -59,6 +59,9 @@ struct ChatView: View {
     /// Starts at the newest message. While it stays pinned to the bottom edge (you haven't scrolled up),
     /// new messages keep it there.
     @State private var position = ScrollPosition(edge: .bottom)
+    /// Whether you're reading the newest messages (within a line or two of the bottom). Replies and
+    /// typing dots bring the transcript along only then, never while you've scrolled up to read.
+    @State private var nearBottom = true
 
     private var messages: [Message] { store.messages[chat.id] ?? [] }
     private var typingAgents: [Agent] {
@@ -113,7 +116,7 @@ struct ChatView: View {
                             .padding(.top, 8)
                             .transition(.bubble(mine: false))
                     }
-                    Color.clear.frame(height: 1).id("bottom")
+                    Color.clear.frame(height: 1).id(ChatSpace.bottom)
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 6)
@@ -123,6 +126,12 @@ struct ChatView: View {
             .scrollPosition($position)
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            .onScrollGeometryChange(for: Bool.self) { g in
+                // Only flips when you cross the line, so this costs nothing while scrolling.
+                g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom >= g.contentSize.height - 80
+            } action: { _, near in
+                nearBottom = near
+            }
             .scrollEdgeEffectStyle(.soft, for: .all)
             .background(Color.transcript)
             .overlay {
@@ -135,10 +144,17 @@ struct ChatView: View {
                 ComposerView(chat: chat, attachments: $attachments)
             }
             .onChange(of: messages.last?.id) { _, _ in
-                // Sending always brings you to the bottom, even if you'd scrolled up.
-                // Replies follow too, unless you've scrolled up to read something older.
-                guard messages.last?.isMine == true || !position.isPositionedByUser || position.edge == .bottom else { return }
-                withAnimation(.bubbleSend) { position.scrollTo(edge: .bottom) }
+                if messages.last?.isMine == true {
+                    // Sending always brings you to the bottom, even if you'd scrolled up.
+                    withAnimation(.bubbleSend) { position.scrollTo(edge: .bottom) }
+                } else if nearBottom {
+                    // Replies follow too, unless you've scrolled up to read something older.
+                    withAnimation(.bubbleReceive) { proxy.scrollTo(ChatSpace.bottom, anchor: .bottom) }
+                }
+            }
+            .onChange(of: typingAgents.isEmpty) { _, idle in
+                guard !idle, nearBottom else { return }
+                withAnimation(.bubbleReceive) { proxy.scrollTo(ChatSpace.bottom, anchor: .bottom) }
             }
             .onChange(of: store.scrollTarget) { _, target in
                 guard let target, messages.contains(where: { $0.id == target }) else { return }

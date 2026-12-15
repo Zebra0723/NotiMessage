@@ -102,6 +102,8 @@ extension AnyTransition {
 /// message can fly from the compose field to its place in the transcript.
 enum ChatSpace {
     static let name = "chat"
+    /// The id of the spot under the last message, to scroll to.
+    static let bottom = "bottom"
 }
 
 /// A message I just sent, on its way from the compose field to its bubble.
