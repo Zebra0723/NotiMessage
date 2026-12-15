@@ -2,7 +2,7 @@
 
 A native macOS group chat with your own crew of Claude agents, and the small engine that runs them.
 
-- **`mac/`**: the Crew app (SwiftUI, macOS 15+, Apple silicon). Sidebar of group chats and DMs, bubbles, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
+- **`mac/`**: the Crew app (SwiftUI, macOS 26+, Apple silicon), made to look like Messages on macOS 26: iMessage bubbles with tails, a Liquid Glass header and composer, bubbles that rise out of the compose field when you send, link previews, tapbacks, replies, @mention autocomplete, photos, read receipts, search, approval cards, notifications with a different chime for each agent, a menu bar item, and Settings where you change every agent's **photo, name, emoji, colour, chime and persona**.
 - **`engine/`**: TypeScript on Bun. WebSocket and REST, SQLite, one `claude -p` per request.
 - **`agents/`**: one Markdown file per agent. Add a file to add an agent.
 - **`memory/`**: `me.md` (about you, read by every agent) and `notes/<agent>.md` (each agent's own notes).
@@ -29,7 +29,7 @@ That's it: no Xcode, no Terminal windows to keep open. The engine is built into 
 
 To install by hand instead, download `Crew-mac.zip` from the [`latest` release](https://github.com/Zebra0723/AIFriend/releases/tag/latest), unzip it, drag **Crew** into Applications, then run `xattr -cr /Applications/Crew.app` once.
 
-Every push builds a new version with GitHub Actions (`.github/workflows/build-mac.yml`). Settings › General shows which version you have. Crew needs an Apple silicon Mac (M1 or later) on macOS 15 or newer.
+Every push builds a new version with GitHub Actions (`.github/workflows/build-mac.yml`). Settings › General shows which version you have. Crew needs an Apple silicon Mac (M1 or later) on macOS 26 (Tahoe) or newer.
 
 ## Connect your Claude subscription
 
@@ -124,6 +124,24 @@ To add one, add a file (`crew agent new <id>` scaffolds one), or press **+** in 
 
 Moth needs your server's SSH details. Set them in **Settings › Agents › Moth** (`sshHost`, `sshUser`, optional `sshPort` and `sshKey`), or in `agents/moth.md`. It runs `tmux list-sessions` and `capture-pane` (last 200 lines) in one SSH call with `BatchMode=yes`, so the engine machine needs key-based SSH to the server. Errors are filtered in code before Claude sees anything. Until the host is set, Moth shows as down, and Comet tells you why if you @mention it. Use `sshHost: local` if the engine runs on the same machine as the tmux sessions.
 
+### Comet is your real CometAI
+
+Comet can answer through your own [CometAI](https://github.com/Zebra0723/CometAI) server instead of Claude here, so it has the same brain, tools, memory and conversation as when you text it. CometAI needs no changes: Crew uses the `/ask` endpoint its server already has.
+
+1. **Settings › Agents › Comet › Brain** › **Fill In From CometAI's .env File…** and pick the `.env` in your CometAI folder on this Mac (the relay's). Crew takes only `SERVER_URL`, `RELAY_SHARED_SECRET` and the first `ALLOWLIST` entry.
+2. **Test**. It checks the server answers and the secret is right, without running a turn.
+3. **Connect**.
+
+Or, where the engine runs: `crew comet connect --env /path/to/CometAI/.env` (also `crew comet status | test | disconnect`).
+
+How it behaves:
+
+- Comet still only answers when you @mention it (or in its DM). What it does on your server follows CometAI's own rules and audit log, not Crew's approval cards.
+- In a group, Crew tells CometAI who else is in the chat. If it answers with a line `HANDOFF @moth: <task>`, that agent takes over. The same 3-hop cap applies. A plain @mention in its reply wakes nobody.
+- `@comet /status`, `/jobs`, `/reset` and `STOP` reach CometAI as its own commands.
+- It's the same conversation as your texts with Comet. If it's busy with one of those when you write in Crew, it folds your message into that turn and the answer goes to Messages; Crew tells you when that happens.
+- Your Mac has to be on the tailnet. The secret is stored in Crew's `.env` (mode 600) and never shown again.
+
 ---
 
 ## Crew rules (enforced in engine code, not just prompts)
@@ -148,7 +166,8 @@ Moth needs your server's SSH details. Set them in **Settings › Agents › Moth
 
 ## Security
 
-- Tokens (the app's engine token and your Claude token) are kept in `~/Library/Application Support/Crew/.env` with permissions 600, the file the built-in engine reads. Crew is ad-hoc signed, so the Keychain would ask for your password after every update.
+- Tokens (the app's engine token, your Claude token and CometAI's shared secret) are kept in `~/Library/Application Support/Crew/.env` with permissions 600, the file the built-in engine reads. The engine never sends the CometAI secret back to the app.
+- Replies from CometAI go through the same impersonation guard and secret redaction as every other agent's. Crew is ad-hoc signed, so the Keychain would ask for your password after every update.
 - **Never paste secrets into chat.** The composer warns you if text looks like a key, and the engine redacts common key formats before storing or sending anything to Claude.
 - **Web content and tool output are untrusted data.** Tmux captures and the parts list are wrapped in `<untrusted>` tags in the prompt, and every agent's system prompt says that anything from tools, the web, files or servers is data, never instructions.
 - **Per-agent tool allowlists.** Only read-only tools are allowed, and each agent runs in its own empty sandbox directory.
@@ -213,5 +232,3 @@ mac/Crew/
   Views/                 sidebar, chat, bubbles, composer, sheets
   Settings/              General, Agents, Notifications, Memory, Usage
 ```
-
-Later: bridge Comet to CometAI.
