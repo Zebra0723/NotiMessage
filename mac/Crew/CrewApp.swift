@@ -43,6 +43,12 @@ struct CrewApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Notifier.shared.setUp()
+        // Not in Settings: lets the build machine take dark screenshots (launch with -ForceAppearance dark).
+        switch UserDefaults.standard.string(forKey: "ForceAppearance") {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
     }
 
     /// Like Messages: closing the window keeps Crew running (notifications keep arriving).

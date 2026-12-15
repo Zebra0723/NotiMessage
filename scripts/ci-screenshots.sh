@@ -50,6 +50,14 @@ say "$GROUP" "👍" >/dev/null; sleep 4
 
 screencapture -x "$OUT/crew-light.png" && echo "captured light"
 
+# Is the app still responsive? Its CPU use and where its main thread is, in the log.
+PID="$(pgrep -x NotiMessage | head -1)"
+if [ -n "$PID" ]; then
+  echo "app CPU: $(ps -o %cpu= -p "$PID")%"
+  sample "$PID" 2 -file "$OUT/sample.txt" >/dev/null 2>&1 || true
+  awk '/Call graph:/{f=1} f' "$OUT/sample.txt" 2>/dev/null | head -70 | cut -c1-170
+fi
+
 # A few seconds of video around one send, to see the bubble rise and the reply pop in.
 screencapture -x -v -V 7 "$OUT/crew-send.mov" &
 REC=$!
@@ -62,11 +70,8 @@ DM="$(api POST /chats '{"kind":"dm","members":["comet"]}' | jq -r .id)"
 say "$DM" "hey Comet" >/dev/null; sleep 3
 say "$DM" "Here's the plan for tomorrow https://www.apple.com/macos/" >/dev/null; sleep 3
 quit_app
-defaults write -g AppleInterfaceStyle Dark
-# Also force it for the app alone: AppKit reads AppleInterfaceStyle from the arguments domain first.
-launch -AppleInterfaceStyle Dark
+launch -ForceAppearance dark
 sleep 4
 screencapture -x "$OUT/crew-dark.png" && echo "captured dark"
 quit_app
-defaults delete -g AppleInterfaceStyle || true
 ls -la "$OUT"

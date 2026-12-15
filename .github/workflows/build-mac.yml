@@ -92,7 +92,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest NotiMessage-mac.zip \
+          # The demo screenshots ride along, so they can be looked at without the Actions UI.
+          shopt -s nullglob
+          SHOTS=(screenshots/*.png screenshots/*.mov)
+          gh release create latest NotiMessage-mac.zip "${SHOTS[@]}" \
             --target "${{ github.sha }}" \
             --title "NotiMessage for Mac, version $VERSION" \
             --notes "Install or update: paste this into Terminal:
